@@ -24,6 +24,7 @@ const DEF = {
   maxgust: P + "max_daily_gust", uv: P + "uv_index", solar: P + "solar_radiation", lux: P + "solar_lux",
   rain_rate: P + "rain_rate", rain_day: P + "daily_rain_rate", rain_week: P + "weekly_rain_rate",
   rain_month: P + "monthly_rain_rate", rain_year: P + "yearly_rain_rate",
+  therme: "sensor.temperatur_fuhler_therme_temperatur", tmax: "sensor.aussentemperatur_max", tmin: "sensor.aussentemperatur_min",
   in_temp: P + "indoor_temperature", in_hum: P + "indoor_humidity",
   batt1: "binary_sensor.wetterstation_garten_wh65_battery", batt2: "binary_sensor.wetterstation_garten_wh25_battery",
   metno: "weather.forecast_home_2", pirate: "weather.pirateweather",
@@ -60,7 +61,7 @@ const EN = {
   "Klare Nacht": "Clear night", "Bewölkt": "Cloudy", "Nebel": "Fog", "Hagel": "Hail", "Gewitter": "Thunderstorm",
   "Gewitter mit Regen": "Thunderstorm with rain", "Teils bewölkt": "Partly cloudy", "Starkregen": "Pouring", "Schnee": "Snow",
   "Schneeregen": "Sleet", "Sonnig": "Sunny", "Windig": "Windy", "Windig & bewölkt": "Windy & cloudy", "Außergewöhnlich": "Exceptional",
-  "Wetterstation": "Weather station", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
+  "Wetterstation": "Weather station", "Höchstwert": "High", "Tiefstwert": "Low", "Therme": "Boiler", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
   "Beste Ladezeit": "Best charging time", "{d} {a}–{b} Uhr · ca. {v} kWh PV": "{d} {a}–{b} · approx. {v} kWh PV", "Kaum PV-Ertrag erwartet": "Hardly any PV yield expected",
   "Bereich": "Range", "7 Tage": "7 days", "Aktuell": "Now", "Min": "Min", "Max": "Max", "Niederschlag": "Precipitation",
 };
@@ -241,6 +242,13 @@ class GlowWeatherDashboard extends HTMLElement {
   n(k) { const s = this.st(k); const v = s ? parseFloat(s.state) : NaN; return isFinite(v) ? v : null; }
   attr(k, a) { const v = parseFloat(this.st(k)?.attributes?.[a]); return isFinite(v) ? v : null; }
   hh(d) { return new Date(d).toLocaleTimeString(this.lang, { hour: "2-digit", minute: "2-digit" }); }
+  fmtDT(v) {
+    if (!v) return "";
+    const d = new Date(String(v).replace(" ", "T"));
+    if (isNaN(d)) return String(v);
+    const same = d.toDateString() === new Date().toDateString();
+    return same ? this.hh(d) : `${d.getDate()}.${d.getMonth() + 1}. ${this.hh(d)}`;
+  }
   cond(c) { return this.T(COND[c] || c || "–"); }
   dirName(deg) { return deg == null ? "" : (this.lang === "de" ? DIRS_DE : DIRS_EN)[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16]; }
   sunTimes() {
@@ -329,18 +337,25 @@ class GlowWeatherDashboard extends HTMLElement {
         <div class="tile"><h4>${this.T("UV-Index")}</h4><span class="v glow" style="color:${uvc}">${this.f(uv, 0)}</span><div class="tb" style="margin-top:14px"><i style="left:0;width:${clamp((uv ?? 0) / 11 * 100, 3, 100)}%;background:${uvc};box-shadow:0 0 8px ${uvc}"></i></div></div>
         <div class="tile"><h4>${this.T("Druck")}</h4><span class="v">${this.f(press, 0)}</span><span class="u">hPa ${trend}</span><div class="mut" style="margin-top:6px">${this._ptr != null ? `${this._ptr > 0 ? "+" : "−"}${this.f(Math.abs(this._ptr), 1)} ${this.T("in 3 h")}` : "&nbsp;"}</div></div>
         <div class="tile"><h4>${this.T("Regen heute")}</h4><span class="v info glow">${this.f(rd, 1)}</span><span class="u">mm</span><div class="mut" style="margin-top:6px">${this.T("Rate")} ${this.f(rr, 1)} mm/h</div></div>
+        ${this.extTile("tmax", "max_datetime", "Höchstwert")}${this.extTile("tmin", "min_datetime", "Tiefstwert")}
       </div></div>
       <div class="card mt"><h4>${this.T("Nächste 24 Stunden")} · ${this._fc.mh?.length ? "Met.no" : "Pirate Weather"}</h4><div class="hours">${strip}</div></div>
       ${this.cmpCard()}`;
   }
 
+  extTile(k, attr, label) {
+    const v = this.n(k); if (v == null) return "";
+    return `<div class="tile"><h4>${this.T(label)}</h4><span class="v glow" style="color:${tcol(v)}">${this.f(v, 1)}</span><span class="u">°C</span><div class="mut" style="margin-top:6px">${esc(this.fmtDT(this.st(k)?.attributes?.[attr]))}&nbsp;</div></div>`;
+  }
+
   cmpCard() {
     const E = this.st("temp"), M = this.st("metno"), Pw = this.st("pirate");
-    const row = (lab, col, e, m, p, d, u) => `<tr><td>${lab}</td><td style="color:${col(e)}">${e == null ? "–" : this.f(e, d) + u}</td><td style="color:${col(m)}">${m == null ? "–" : this.f(m, d) + u}</td><td style="color:${col(p)}">${p == null ? "–" : this.f(p, d) + u}</td></tr>`;
+    const row = (lab, col, e, m, p, d, u, x) => `<tr><td>${lab}</td><td style="color:${col(e)}">${e == null ? "–" : this.f(e, d) + u}</td><td style="color:${col(m)}">${m == null ? "–" : this.f(m, d) + u}</td><td style="color:${col(p)}">${p == null ? "–" : this.f(p, d) + u}</td>${hasT ? `<td style="color:${col(x)}">${x == null ? "–" : this.f(x, d) + u}</td>` : ""}</tr>`;
     const g = (a) => (x) => "var(--text)";
+    const hasT = this.n("therme") != null;
     const a = (st, k) => { const v = parseFloat(st?.attributes?.[k]); return isFinite(v) ? v : null; };
-    return `<div class="card mt"><h4>${this.T("Quellenvergleich")}</h4><table class="cmp"><tr><th></th><th>Ecowitt</th><th>Met.no</th><th>Pirate</th></tr>
-      ${row(this.T("Temperatur"), tcol, this.n("temp"), a(M, "temperature"), a(Pw, "temperature"), 1, "°")}
+    return `<div class="card mt"><h4>${this.T("Quellenvergleich")}</h4><table class="cmp"><tr><th></th><th>Ecowitt</th><th>Met.no</th><th>Pirate</th>${hasT ? `<th>${this.T("Therme")}</th>` : ""}</tr>
+      ${row(this.T("Temperatur"), tcol, this.n("temp"), a(M, "temperature"), a(Pw, "temperature"), 1, "°", this.n("therme"))}
       ${row(this.T("gefühlt {v}", { v: "" }).trim(), tcol, this.n("feels"), null, a(Pw, "apparent_temperature"), 1, "°")}
       ${row(this.T("Feuchte"), g(), this.n("hum"), a(M, "humidity"), a(Pw, "humidity"), 0, " %")}
       ${row(this.T("Wind"), g(), this.n("wind"), a(M, "wind_speed"), a(Pw, "wind_speed"), 0, " km/h")}
@@ -366,6 +381,7 @@ class GlowWeatherDashboard extends HTMLElement {
       <div class="card"><h4>${this.T("Innen & Sensoren")}</h4><div class="grid" style="gap:8px">
         <div class="tile rec"><span class="dot" style="background:var(--cyan);box-shadow:0 0 8px var(--cyan)"></span>${this.T("Außen")}<b>${this.f(this.n("temp"), 1)}° · ${this.f(this.n("hum"), 0)} %</b></div>
         <div class="tile rec"><span class="dot" style="background:var(--gold);box-shadow:0 0 8px var(--gold)"></span>${this.T("Innen")}<b>${this.f(this.n("in_temp"), 1)}° · ${this.f(this.n("in_hum"), 0)} %</b></div>
+        ${this.n("therme") != null ? `<div class="tile rec"><span class="dot" style="background:var(--orange);box-shadow:0 0 8px var(--orange)"></span>${this.T("Therme")}<b>${this.f(this.n("therme"), 1)}°</b></div>` : ""}
         <div class="tile rec"><span class="dot" style="background:var(--violet);box-shadow:0 0 8px var(--violet)"></span>Lux<b>${this.f(this.n("lux"), 1)} lx</b></div>
         ${bat("batt1", "WH65")}${bat("batt2", "WH25")}</div></div></div>`;
   }
