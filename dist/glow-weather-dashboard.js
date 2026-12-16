@@ -61,7 +61,7 @@ const EN = {
   "Klare Nacht": "Clear night", "Bewölkt": "Cloudy", "Nebel": "Fog", "Hagel": "Hail", "Gewitter": "Thunderstorm",
   "Gewitter mit Regen": "Thunderstorm with rain", "Teils bewölkt": "Partly cloudy", "Starkregen": "Pouring", "Schnee": "Snow",
   "Schneeregen": "Sleet", "Sonnig": "Sunny", "Windig": "Windy", "Windig & bewölkt": "Windy & cloudy", "Außergewöhnlich": "Exceptional",
-  "Wetterstation": "Weather station", "Höchstwert": "High", "Tiefstwert": "Low", "Therme": "Boiler", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
+  "Wetterstation": "Weather station", "24 Stunden": "24 hours", "10 Tage": "10 days", "Quellen": "Sources", "Höchstwert": "High", "Tiefstwert": "Low", "Therme": "Boiler", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
   "Beste Ladezeit": "Best charging time", "{d} {a}–{b} Uhr · ca. {v} kWh PV": "{d} {a}–{b} · approx. {v} kWh PV", "Kaum PV-Ertrag erwartet": "Hardly any PV yield expected",
   "Bereich": "Range", "7 Tage": "7 days", "Aktuell": "Now", "Min": "Min", "Max": "Max", "Niederschlag": "Precipitation",
 };
@@ -106,9 +106,9 @@ function tcol(t) {
 const CSS = `
 :host{display:block;--bg:#0b0d12;--panel:#14171e;--line:rgba(255,255,255,.065);--tile:rgba(255,255,255,.032);--tileb:rgba(255,255,255,.07);--text:#f3f5f9;--muted:#8b91a1;--dim:#5d6373;--gold:#f7b733;--cyan:#38bdf8;--green:#34d399;--violet:#a78bfa;--orange:#fb923c;--red:#f87171;--blue:#60a5fa;font-family:"Outfit",system-ui,sans-serif;color:var(--text)}
 *{box-sizing:border-box;margin:0}
-.wrap{background:var(--bg);border-radius:22px;padding:16px;container-type:inline-size}
-.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-.tab{cursor:pointer;font:inherit;padding:8px 18px;border-radius:99px;background:var(--tile);border:1px solid var(--tileb);font-size:14px;color:var(--muted);transition:.2s}
+.wrap{background:var(--bg);border-radius:22px;padding:12px;container-type:inline-size}
+.tabs{display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+.tab{cursor:pointer;font:inherit;padding:6px 16px;border-radius:99px;background:var(--tile);border:1px solid var(--tileb);font-size:14px;color:var(--muted);transition:.2s}
 .tab.a{color:var(--cyan);border-color:var(--cyan);box-shadow:0 0 14px rgba(56,189,248,.35)}
 .grid{display:grid;gap:14px}
 .g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
@@ -121,25 +121,25 @@ h4{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute
 .mut{color:var(--muted);font-size:13px}.sm{font-size:11px}
 .v{font-size:26px;font-weight:300}.u{font-size:13px;color:var(--muted);margin-left:3px}
 .glow{text-shadow:0 0 14px currentColor}
-.hero{display:flex;align-items:center;gap:26px;flex-wrap:wrap}
-.ring{width:190px;height:190px;border-radius:50%;display:grid;place-items:center;flex:none}
-.ring>div{width:164px;height:164px;border-radius:50%;background:var(--panel);display:grid;place-items:center;text-align:center;align-content:center}
-.big{font-size:54px;font-weight:200;line-height:1}
-.cond{font-size:22px;font-weight:300;display:flex;align-items:center;gap:10px}
-.cond ha-icon{--mdc-icon-size:30px}
-.bars{display:flex;align-items:flex-end;gap:4px;height:56px}
+.hero{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.ring{width:136px;height:136px;border-radius:50%;display:grid;place-items:center;flex:none}
+.ring>div{width:114px;height:114px;border-radius:50%;background:var(--panel);display:grid;place-items:center;text-align:center;align-content:center}
+.big{font-size:38px;font-weight:200;line-height:1}
+.cond{font-size:19px;font-weight:300;display:flex;align-items:center;gap:10px}
+.cond ha-icon{--mdc-icon-size:26px}
+.bars{display:flex;align-items:flex-end;gap:4px;height:34px}
 .bars i{flex:1;border-radius:3px;min-height:3px}
 .lab{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:4px}
 .hours{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:thin}
-.hours .tile{flex:0 0 74px;text-align:center;padding:10px 4px}
-.hours b{display:block;font-weight:300;font-size:20px;margin:2px 0}
-.hours ha-icon{--mdc-icon-size:26px;display:block;margin:4px auto}
+.hours .tile{flex:0 0 66px;text-align:center;padding:7px 2px}
+.hours b{display:block;font-weight:300;font-size:17px;margin:1px 0}
+.hours ha-icon{--mdc-icon-size:22px;display:block;margin:2px auto}
 .rec{display:flex;gap:12px;align-items:center}
 .rec .mut{margin-top:1px}.rec>b{margin-left:auto;font-weight:500;font-size:15px;white-space:nowrap}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
 .rec ha-icon{--mdc-icon-size:24px;flex:none}
 .sp svg{display:block;width:100%}
-.row{display:grid;grid-template-columns:62px 34px 1fr 96px;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}
+.row{display:grid;grid-template-columns:56px 30px 1fr 90px;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}
 .row ha-icon{--mdc-icon-size:24px}
 .rng{display:flex;align-items:center;gap:8px}.rng span{width:30px;text-align:right;font-size:13px}.rng span:last-child{text-align:left}
 .tb{height:8px;border-radius:9px;background:rgba(255,255,255,.06);position:relative;flex:1}
@@ -147,9 +147,18 @@ h4{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute
 .tb s{position:absolute;top:-3px;width:3px;height:14px;background:#fff;border-radius:2px;opacity:.9;margin-left:-1px}
 .detail{padding:12px 0 16px;border-bottom:1px solid var(--line)}
 .ok{color:var(--green)}.warn{color:var(--orange)}.bad{color:var(--red)}.info{color:var(--cyan)}
+.cp{padding:14px}
+.cardh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.cardh h4{margin:0}
+.seg{display:flex;gap:4px;background:var(--tile);border:1px solid var(--tileb);border-radius:99px;padding:3px}
+.sg{cursor:pointer;font:inherit;font-size:12px;color:var(--muted);background:none;border:0;border-radius:99px;padding:4px 12px}
+.sg.a{background:rgba(56,189,248,.16);color:var(--cyan);box-shadow:0 0 10px rgba(56,189,248,.3)}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;align-content:start}
+.tiles .tile{padding:8px 11px}.tiles h4{margin-bottom:3px;font-size:11px}.tiles .v{font-size:22px}
+.s2{font-size:11px;color:var(--muted);margin-top:3px;line-height:1.35}
+@container (max-width:620px){.tiles{grid-template-columns:repeat(2,1fr)}}
 .empty{color:var(--muted);padding:22px;text-align:center;font-size:14px}
 table.cmp{width:100%;border-collapse:collapse;font-size:14px}
-table.cmp td,table.cmp th{padding:6px 4px;text-align:right;font-weight:300}
+table.cmp td,table.cmp th{padding:4px 4px;text-align:right;font-weight:300}
 table.cmp th{color:var(--muted);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:500}
 table.cmp td:first-child,table.cmp th:first-child{text-align:left}
 `;
@@ -159,10 +168,13 @@ class GlowWeatherDashboard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._fc = {}; this._hist = null; this._open = null; this._uid = 0;
-    try { this._tab = localStorage.getItem("glow-weather-tab") || "now"; } catch (_) { this._tab = "now"; }
+    try { this._tab = localStorage.getItem("glow-weather-tab") || "now"; this._fv = localStorage.getItem("glow-weather-fview") || "h"; } catch (_) { this._tab = "now"; this._fv = "h"; }
+    if (this._tab === "fc") this._tab = "now";
     this.shadowRoot.addEventListener("click", (e) => {
       const t = e.target.closest("[data-tab]");
       if (t) { this._tab = t.dataset.tab; try { localStorage.setItem("glow-weather-tab", this._tab); } catch (_) {} this._render(); return; }
+      const v = e.target.closest("[data-fv]");
+      if (v) { this._fv = v.dataset.fv; try { localStorage.setItem("glow-weather-fview", this._fv); } catch (_) {} this._render(); return; }
       const d = e.target.closest("[data-day]");
       if (d) { const i = +d.dataset.day; this._open = this._open === i ? null : i; this._render(); }
     });
@@ -198,13 +210,36 @@ class GlowWeatherDashboard extends HTMLElement {
     };
     add(this._e.metno, "hourly", "mh"); add(this._e.metno, "daily", "md");
     add(this._e.pirate, "hourly", "ph"); add(this._e.pirate, "daily", "pd");
-    this._loadHistory();
+    this._loadHistory(); this._loadStats();
     this._histTimer = setInterval(() => this._loadHistory(), 10 * 60e3);
+    this._statTimer = setInterval(() => this._loadStats(), 5 * 60e3);
   }
   _stop() {
-    clearInterval(this._histTimer);
+    clearInterval(this._histTimer); clearInterval(this._statTimer);
     const s = this._subs; this._subs = null;
     (s || []).forEach((p) => p.then((u) => u()).catch(() => {}));
+  }
+  // Tageshöchstwerte aus den Langzeitstatistiken des Recorders (Böen, UV, Druck, Regenrate)
+  async _loadStats() {
+    const E = this._e, ids = [...new Set(["gust", "uv", "press", "rain_rate"].map((k) => E[k]).filter((id) => id && this._hass.states[id]))];
+    if (!ids.length) return;
+    const now = new Date(), start = new Date(now); start.setHours(0, 0, 0, 0);
+    const run = (period) => this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: now.toISOString(), statistic_ids: ids, period, types: ["max", "min"] });
+    const has = (r) => r && Object.values(r).some((a) => a && a.length);
+    let r = null, err = null;
+    try { r = await run("5minute"); if (!has(r)) r = await run("hour"); } catch (e) { err = e; }
+    const tm = (v) => (typeof v === "number" ? (v < 1e12 ? v * 1000 : v) : Date.parse(v));
+    const out = {};
+    for (const id of ids) {
+      let mx = null, mxT = null, mn = null, mnT = null;
+      (r?.[id] || []).forEach((x) => {
+        if (x.max != null && (mx == null || x.max > mx)) { mx = x.max; mxT = tm(x.start); }
+        if (x.min != null && (mn == null || x.min < mn)) { mn = x.min; mnT = tm(x.start); }
+      });
+      if (mx != null) out[id] = { max: mx, maxT: mxT, min: mn, minT: mnT };
+    }
+    if (!Object.keys(out).length) console.warn("glow-weather: keine Statistik-Werte", err || "keine Daten", ids);
+    this._stats = out; this._dataVer = (this._dataVer || 0) + 1; this._render();
   }
   async _loadHistory() {
     const E = this._e, ids = [...new Set(["temp", "temp_ecowitt", "hum", "dew", "press", "solar", "wind", "dir", "gust"].map((k) => E[k]).filter((id) => id && this._hass.states[id]))];
@@ -314,8 +349,8 @@ class GlowWeatherDashboard extends HTMLElement {
     if (!this._hass || !this._e) { this.shadowRoot.innerHTML = ""; return; }
     this._uid = 0;
     const keep = this.shadowRoot.querySelector(".hours")?.scrollLeft || 0;
-    const tabs = [["now", "Jetzt"], ["station", "Station"], ["fc", "Vorhersage"], ["smart", "Smart"]];
-    const body = { now: () => this.tNow(), station: () => this.tStation(), fc: () => this.tForecast(), smart: () => this.tSmart() }[this._tab] || (() => this.tNow());
+    const tabs = [["now", "Jetzt"], ["station", "Station"], ["smart", "Smart"]];
+    const body = { now: () => this.tNow(), station: () => this.tStation(), smart: () => this.tSmart() }[this._tab] || (() => this.tNow());
     this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="wrap"><div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === this._tab ? "a" : ""}" data-tab="${k}">${this.T(l)}</button>`).join("")}</div>${body()}</div>`;
     const hs = this.shadowRoot.querySelector(".hours"); if (hs) hs.scrollLeft = keep;
   }
@@ -336,7 +371,6 @@ class GlowWeatherDashboard extends HTMLElement {
     const hi = daily?.temperature, lo = daily?.templow;
     const sum = this.st("p_summary")?.state;
     const hrs = this.hourly();
-    // Regenband: nächste 12 Stunden
     const rain = hrs.slice(0, 12).map((h) => h.precipitation ?? 0);
     const mx = Math.max(1, ...rain), tot = rain.reduce((a, b) => a + b, 0);
     const prob = this.n("p_prob"), pint = this.n("p_int");
@@ -346,50 +380,58 @@ class GlowWeatherDashboard extends HTMLElement {
     if (h && h.length > 8) { const d = h[h.length - 1] - h[h.length - 7]; trend = `${d > 0.3 ? "↗" : d < -0.3 ? "↘" : "→"}`; this._ptr = d; } else this._ptr = null;
     const rd = this.n("rain_day"), rr = this.n("rain_rate");
     const uvc = uv == null ? "var(--muted)" : uv >= 8 ? "var(--red)" : uv >= 6 ? "var(--orange)" : uv >= 3 ? "var(--gold)" : "var(--green)";
+    // Tageshöchstwerte aus der Statistik
+    const S = this._stats || {}, st = (k) => S[this._e[k]];
+    const mline = (o, d, u, withMin) => !o || o.max == null ? "&nbsp;" : `${this.T("Max")} ${this.f(o.max, d)}${u ? " " + u : ""}${o.maxT ? ` · ${this.hh(o.maxT)}` : ""}${withMin && o.min != null ? ` · ${this.T("Min")} ${this.f(o.min, d)}` : ""}`;
+    const gmax = st("gust") || (this.n("maxgust") != null ? { max: this.n("maxgust") } : null);
 
     const strip = hrs.length ? hrs.map((x) => {
       const p = x.precipitation_probability ?? (x.precipitation > 0.05 ? null : 0);
       return `<div class="tile"><span class="mut">${new Date(x.datetime).getHours()}</span>${this.icon(x.condition, x.datetime)}<b style="color:${tcol(x.temperature)}">${this.f(x.temperature, 0)}°</b><span class="mut sm info">${x.precipitation > 0.05 ? this.f(x.precipitation, 1) + " mm" : p != null ? p + " %" : "&nbsp;"}</span></div>`;
     }).join("") : `<div class="empty" style="width:100%">${this.T("Keine Vorhersagedaten")}</div>`;
 
-    return `<div class="grid g2" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1.4fr))">
-      <div class="card"><h4>${this.T("Jetzt")} · ${this.T("Außen")}</h4><div class="hero">
-        <div class="ring" style="background:conic-gradient(${col} 0 ${(frac * 100).toFixed(1)}%,rgba(255,255,255,.06) 0);box-shadow:0 0 40px color-mix(in srgb,${col} 38%,transparent)"><div><div class="big glow" style="color:${col}">${this.f(t)}°</div><div class="mut">${this.T("gefühlt {v}", { v: this.f(feels) + "°" })}</div></div></div>
-        <div style="flex:1;min-width:220px"><div class="cond">${c ? this.icon(c, Date.now()) : ""}${esc(this.cond(c))}</div>
-          <div class="mut" style="margin:6px 0 14px">${hi != null ? `${this.T("Max")} ${this.f(hi, 0)}° · ${this.T("Min")} ${this.f(lo, 0)}° · ` : ""}${this.T("Feuchte")} ${this.f(hum, 0)} %${sum ? `<br>${esc(sum)}` : ""}</div>
-          <div class="mut">${this.T("Regen nächste 12 Stunden")} · <b class="info">${this.f(tot, 1)} mm</b>${prob != null ? ` · ${this.T("Wahrscheinlichkeit")} ${this.f(prob, 0)} %` : ""}${pint ? ` · ${this.f(pint, 1)} mm/h` : ""}</div>
-          <div class="bars" style="margin-top:8px">${rain.length ? rain.map((r) => `<i style="height:${Math.max(6, r / mx * 100)}%;background:${r > 0.05 ? "var(--cyan)" : "rgba(255,255,255,.1)"};${r > 0.05 ? "box-shadow:0 0 8px rgba(56,189,248,.5)" : ""}"></i>`).join("") : ""}</div>
+    const fv = this._fv || "h";
+    const seg = [["h", "24 Stunden"], ["d", "10 Tage"], ["c", "Quellen"]].map(([k, l]) => `<button class="sg ${k === fv ? "a" : ""}" data-fv="${k}">${this.T(l)}</button>`).join("");
+    const title = fv === "h" ? `${this.T("Nächste 24 Stunden")} · ${this._fc.mh?.length ? "Met.no" : "Pirate Weather"}` : fv === "d" ? `${this.T("10-Tage-Vorhersage")} · ${this.T("Balken: Met.no · Striche: Pirate Weather")}` : this.T("Quellenvergleich");
+    const body = fv === "h" ? `<div class="hours">${strip}</div>` : fv === "d" ? this.dailyView() : this.cmpView();
+
+    return `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:12px">
+      <div class="card cp"><div class="hero">
+        <div class="ring" style="background:conic-gradient(${col} 0 ${(frac * 100).toFixed(1)}%,rgba(255,255,255,.06) 0);box-shadow:0 0 30px color-mix(in srgb,${col} 38%,transparent)"><div><div class="big glow" style="color:${col}">${this.f(t)}°</div><div class="mut sm">${this.T("gefühlt {v}", { v: this.f(feels) + "°" })}</div></div></div>
+        <div style="flex:1;min-width:200px"><div class="cond">${c ? this.icon(c, Date.now()) : ""}${esc(this.cond(c))}</div>
+          <div class="mut" style="margin:3px 0 8px">${hi != null ? `${this.T("Max")} ${this.f(hi, 0)}° · ${this.T("Min")} ${this.f(lo, 0)}° · ` : ""}${this.T("Feuchte")} ${this.f(hum, 0)} %${sum ? ` · ${esc(sum)}` : ""}</div>
+          <div class="mut sm">${this.T("Regen nächste 12 Stunden")} · <b class="info">${this.f(tot, 1)} mm</b>${prob != null ? ` · ${this.f(prob, 0)} %` : ""}${pint ? ` · ${this.f(pint, 1)} mm/h` : ""}</div>
+          <div class="bars" style="margin-top:5px">${rain.length ? rain.map((r) => `<i style="height:${Math.max(8, r / mx * 100)}%;background:${r > 0.05 ? "var(--cyan)" : "rgba(255,255,255,.1)"};${r > 0.05 ? "box-shadow:0 0 6px rgba(56,189,248,.5)" : ""}"></i>`).join("") : ""}</div>
           <div class="lab"><span>${this.T("Jetzt")}</span><span>+6 h</span><span>+12 h</span></div></div></div></div>
-      <div class="grid g22" style="align-content:start">
-        <div class="tile"><h4>${this.T("Wind")}</h4><span class="v">${this.f(wind, 0)}</span><span class="u">km/h ${this.dirName(dir)}</span><div class="mut" style="margin-top:6px">${this.T("Böen")} ${this.f(gust, 0)} km/h</div></div>
-        <div class="tile"><h4>${this.T("UV-Index")}</h4><span class="v glow" style="color:${uvc}">${this.f(uv, 0)}</span><div class="tb" style="margin-top:14px"><i style="left:0;width:${clamp((uv ?? 0) / 11 * 100, 3, 100)}%;background:${uvc};box-shadow:0 0 8px ${uvc}"></i></div></div>
-        <div class="tile"><h4>${this.T("Druck")}</h4><span class="v">${this.f(press, 0)}</span><span class="u">hPa ${trend}</span><div class="mut" style="margin-top:6px">${this._ptr != null ? `${this._ptr > 0 ? "+" : "−"}${this.f(Math.abs(this._ptr), 1)} ${this.T("in 3 h")}` : "&nbsp;"}</div></div>
-        <div class="tile"><h4>${this.T("Regen heute")}</h4><span class="v info glow">${this.f(rd, 1)}</span><span class="u">mm</span><div class="mut" style="margin-top:6px">${this.T("Rate")} ${this.f(rr, 1)} mm/h</div></div>
+      <div class="tiles">
+        <div class="tile"><h4>${this.T("Wind")}</h4><span class="v">${this.f(wind, 0)}</span><span class="u">km/h ${this.dirName(dir)}</span><div class="s2">${this.T("Böen")} ${this.f(gust, 0)} km/h<br>${mline(gmax, 0, "km/h")}</div></div>
+        <div class="tile"><h4>${this.T("UV-Index")}</h4><span class="v glow" style="color:${uvc}">${this.f(uv, 0)}</span><div class="tb" style="margin:6px 0 4px"><i style="left:0;width:${clamp((uv ?? 0) / 11 * 100, 3, 100)}%;background:${uvc};box-shadow:0 0 8px ${uvc}"></i></div><div class="s2">${mline(st("uv"), 1, "")}</div></div>
+        <div class="tile"><h4>${this.T("Druck")}</h4><span class="v">${this.f(press, 0)}</span><span class="u">hPa ${trend}</span><div class="s2">${this._ptr != null ? `${this._ptr > 0 ? "+" : "−"}${this.f(Math.abs(this._ptr), 1)} ${this.T("in 3 h")}` : "&nbsp;"}<br>${mline(st("press"), 0, "", true)}</div></div>
+        <div class="tile"><h4>${this.T("Regen heute")}</h4><span class="v info glow">${this.f(rd, 1)}</span><span class="u">mm</span><div class="s2">${this.T("Rate")} ${this.f(rr, 1)} mm/h<br>${mline(st("rain_rate"), 1, "mm/h")}</div></div>
         ${this.extTile("tmax", "max_datetime", "Höchstwert")}${this.extTile("tmin", "min_datetime", "Tiefstwert")}
       </div></div>
-      <div class="card mt"><h4>${this.T("Nächste 24 Stunden")} · ${this._fc.mh?.length ? "Met.no" : "Pirate Weather"}</h4><div class="hours">${strip}</div></div>
-      ${this.cmpCard()}`;
+      <div class="card cp mt" style="margin-top:12px"><div class="cardh"><h4>${title}</h4><div class="seg">${seg}</div></div>${body}</div>`;
   }
 
   extTile(k, attr, label) {
     const v = this.n(k); if (v == null) return "";
-    return `<div class="tile"><h4>${this.T(label)}</h4><span class="v glow" style="color:${tcol(v)}">${this.f(v, 1)}</span><span class="u">°C</span><div class="mut" style="margin-top:6px">${esc(this.fmtDT(this.st(k)?.attributes?.[attr]))}&nbsp;</div></div>`;
+    return `<div class="tile"><h4>${this.T(label)}</h4><span class="v glow" style="color:${tcol(v)}">${this.f(v, 1)}</span><span class="u">°C</span><div class="s2">${esc(this.fmtDT(this.st(k)?.attributes?.[attr]))}&nbsp;</div></div>`;
   }
 
-  cmpCard() {
-    const E = this.st("temp"), M = this.st("metno"), Pw = this.st("pirate");
+  cmpView() {
+    const M = this.st("metno"), Pw = this.st("pirate");
     const row = (lab, col, e, m, p, d, u, x) => `<tr><td>${lab}</td><td style="color:${col(e)}">${e == null ? "–" : this.f(e, d) + u}</td><td style="color:${col(m)}">${m == null ? "–" : this.f(m, d) + u}</td><td style="color:${col(p)}">${p == null ? "–" : this.f(p, d) + u}</td>${hasT ? `<td style="color:${col(x)}">${x == null ? "–" : this.f(x, d) + u}</td>` : ""}</tr>`;
-    const g = (a) => (x) => "var(--text)";
+    const g = () => () => "var(--text)";
     const hasT = this.raw("temp") != null;
     const a = (st, k) => { const v = parseFloat(st?.attributes?.[k]); return isFinite(v) ? v : null; };
-    return `<div class="card mt"><h4>${this.T("Quellenvergleich")}</h4><table class="cmp"><tr><th></th><th>Ecowitt</th><th>Met.no</th><th>Pirate</th>${hasT ? `<th>${this.T("Therme")}</th>` : ""}</tr>
+    return `<table class="cmp"><tr><th></th><th>Ecowitt</th><th>Met.no</th><th>Pirate</th>${hasT ? `<th>${this.T("Therme")}</th>` : ""}</tr>
       ${row(this.T("Temperatur"), tcol, this.raw("temp_ecowitt"), a(M, "temperature"), a(Pw, "temperature"), 1, "°", this.raw("temp"))}
       ${row(this.T("gefühlt {v}", { v: "" }).trim(), tcol, this.n("feels"), null, a(Pw, "apparent_temperature"), 1, "°")}
       ${row(this.T("Feuchte"), g(), this.n("hum"), a(M, "humidity"), a(Pw, "humidity"), 0, " %")}
       ${row(this.T("Wind"), g(), this.n("wind"), a(M, "wind_speed"), a(Pw, "wind_speed"), 0, " km/h")}
       ${row(this.T("Böen"), g(), this.n("gust"), null, a(Pw, "wind_gust_speed"), 0, " km/h")}
       ${row(this.T("Druck"), g(), this.n("press"), a(M, "pressure"), a(Pw, "pressure"), 0, " hPa")}
-    </table></div>`;
+    </table>`;
   }
 
   tStation() {
@@ -430,9 +472,9 @@ class GlowWeatherDashboard extends HTMLElement {
       <div class="mut" style="text-align:center">${cur != null ? `${this.f(cur, 0)}° ${this.dirName(cur)}` : ""}</div>`;
   }
 
-  tForecast() {
+  dailyView() {
     const md = this._fc.md || [], pd = this._fc.pd || [], base = md.length ? md : pd;
-    if (!base.length) return `<div class="card"><div class="empty">${this.T("Keine Vorhersagedaten")}</div></div>`;
+    if (!base.length) return `<div class="empty">${this.T("Keine Vorhersagedaten")}</div>`;
     const days = base.slice(0, 10), dkey = (d) => new Date(d).toDateString();
     const pmap = new Map(pd.map((d) => [dkey(d.datetime), d]));
     const lows = days.map((d) => d.templow ?? d.temperature), highs = days.map((d) => d.temperature);
@@ -447,7 +489,7 @@ class GlowWeatherDashboard extends HTMLElement {
         <div class="rng"><span style="color:${tcol(a)}">${this.f(a, 0)}°</span><div class="tb"><i style="left:${L(a)}%;width:${Math.max(2, L(b) - L(a))}%;background:linear-gradient(90deg,${tcol(a)},${tcol(b)});box-shadow:0 0 10px color-mix(in srgb,${tcol(b)} 45%,transparent)"></i>${p ? `<s style="left:${L(p.templow ?? a)}%"></s><s style="left:${L(p.temperature ?? b)}%"></s>` : ""}</div><span style="color:${tcol(b)}">${this.f(b, 0)}°</span></div>
         <div style="text-align:right"><span class="${pr > 0.05 ? "info" : "mut"}">${pr != null ? this.f(pr, 1) + " mm" : ""}</span>${disagree ? `<div class="warn sm glow">⚠ ${this.T("uneinig")}</div>` : ""}</div></div>${this._open === i ? this.dayDetail(d, p) : ""}`;
     }).join("");
-    return `<div class="card"><h4>${this.T("10-Tage-Vorhersage")} · ${this.T("Balken: Met.no · Striche: Pirate Weather")}</h4>${rows}</div>`;
+    return rows;
   }
 
   dayDetail(d, p) {
