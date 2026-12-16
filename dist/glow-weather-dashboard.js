@@ -57,7 +57,7 @@ const EN = {
   "beleuchtet": "illuminated", "Vollmond in {n} Tagen": "Full moon in {n} days", "Vollmond heute": "Full moon today",
   "Neumond": "New moon", "Zunehmende Sichel": "Waxing crescent", "Erstes Viertel": "First quarter", "Zunehmender Mond": "Waxing gibbous",
   "Vollmond": "Full moon", "Abnehmender Mond": "Waning gibbous", "Letztes Viertel": "Last quarter", "Abnehmende Sichel": "Waning crescent",
-  "Keine Vorhersagedaten": "No forecast data", "Lade …": "Loading …", "Entity fehlt": "Entity missing", "Tag": "Day",
+  "Keine Vorhersagedaten": "No forecast data", "Lade …": "Loading …", "Verlauf nicht verfügbar": "History not available", "Entity fehlt": "Entity missing", "Tag": "Day",
   "Klare Nacht": "Clear night", "Bewölkt": "Cloudy", "Nebel": "Fog", "Hagel": "Hail", "Gewitter": "Thunderstorm",
   "Gewitter mit Regen": "Thunderstorm with rain", "Teils bewölkt": "Partly cloudy", "Starkregen": "Pouring", "Schnee": "Snow",
   "Schneeregen": "Sleet", "Sonnig": "Sunny", "Windig": "Windy", "Windig & bewölkt": "Windy & cloudy", "Außergewöhnlich": "Exceptional",
@@ -207,19 +207,38 @@ class GlowWeatherDashboard extends HTMLElement {
     (s || []).forEach((p) => p.then((u) => u()).catch(() => {}));
   }
   async _loadHistory() {
-    const E = this._e, ids = ["temp", "temp_ecowitt", "hum", "dew", "press", "solar", "wind", "dir", "gust"].map((k) => E[k]).filter((id) => id && this._hass.states[id]);
+    const E = this._e, ids = [...new Set(["temp", "temp_ecowitt", "hum", "dew", "press", "solar", "wind", "dir", "gust"].map((k) => E[k]).filter((id) => id && this._hass.states[id]))];
     if (!ids.length) return;
+    const end = new Date(), start = new Date(end - 24 * HOUR), t0 = +start, t1 = +end;
+    // Zeitstempel kommen je nach Schnittstelle als Sekunden (lu), Millisekunden oder ISO-Text
+    const pt = (x) => {
+      let t = x.lu ?? x.last_updated ?? x.lc ?? x.last_changed;
+      t = typeof t === "number" ? (t < 1e12 ? t * 1000 : t) : Date.parse(t);
+      return [t, parseFloat(x.s ?? x.state)];
+    };
+    const fromWS = (r) => { const o = {}; for (const id of ids) if (Array.isArray(r?.[id])) o[id] = r[id].map(pt); return o; };
+    const fromRest = (r) => { const o = {}; (r || []).forEach((arr) => { const id = arr?.[0]?.entity_id; if (id) o[id] = arr.map(pt); }); return o; };
+    let data = null, err = null;
     try {
-      const end = new Date(), start = new Date(end - 24 * HOUR);
-      const r = await this._hass.callWS({ type: "history/history_during_period", start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false });
-      const out = {};
-      for (const id of ids) {
-        const pts = (r[id] || []).map((x) => [(x.lu ?? x.last_updated ?? 0) * (x.lu != null ? 1000 : 1), parseFloat(x.s ?? x.state)]).filter((p) => isFinite(p[1]) && isFinite(p[0]));
-        if (pts.length >= 2) out[id] = this._bucket(pts, +start, +end, 48);
-      }
-      this._hist = out; this._dataVer = (this._dataVer || 0) + 1; this._render();
-    } catch (e) { console.warn("glow-weather: Verlauf nicht ladbar", e); }
+      data = fromWS(await this._hass.callWS({ type: "history/history_during_period", start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false }));
+    } catch (e) { err = e; }
+    if (!data || !Object.values(data).some((a) => a.length)) {
+      try {
+        const q = `history/period/${start.toISOString()}?filter_entity_id=${ids.join(",")}&end_time=${encodeURIComponent(end.toISOString())}&minimal_response&no_attributes&significant_changes_only=0`;
+        data = fromRest(await this._hass.callApi("GET", q));
+      } catch (e) { err = err || e; }
+    }
+    const out = {};
+    for (const id of ids) {
+      const pts = ((data || {})[id] || []).filter((p) => isFinite(p[0]) && isFinite(p[1]));
+      if (pts.length >= 2) out[id] = this._bucket(pts, t0, t1, 48);
+    }
+    this._histTried = true;
+    this._histErr = Object.keys(out).length ? null : (err ? String(err.message || err.code || JSON.stringify(err)) : "keine Daten");
+    if (this._histErr) console.warn("glow-weather: Verlauf nicht ladbar:", err || "keine Daten im Recorder", ids);
+    this._hist = out; this._dataVer = (this._dataVer || 0) + 1; this._render();
   }
+  histMsg() { return this._histTried ? `${this.T("Verlauf nicht verfügbar")}${this._histErr ? ` (${esc(this._histErr)})` : ""}` : this.T("Lade …"); }
   _bucket(pts, t0, t1, n) {
     const w = (t1 - t0) / n, sum = Array(n).fill(0), cnt = Array(n).fill(0), last = Array(n).fill(null);
     pts.forEach(([t, v]) => { const i = clamp(Math.floor((t - t0) / w), 0, n - 1); sum[i] += v; cnt[i]++; last[i] = v; });
@@ -256,7 +275,7 @@ class GlowWeatherDashboard extends HTMLElement {
     const d = new Date(String(v).replace(" ", "T"));
     if (isNaN(d)) return String(v);
     const same = d.toDateString() === new Date().toDateString();
-    return same ? this.hh(d) : `${d.getDate()}.${d.getMonth() + 1}. ${this.hh(d)}`;
+    return same ? this.hh(d) : `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear() !== new Date().getFullYear() ? d.getFullYear() : ""} ${this.hh(d)}`;
   }
   cond(c) { return this.T(COND[c] || c || "–"); }
   dirName(deg) { return deg == null ? "" : (this.lang === "de" ? DIRS_DE : DIRS_EN)[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16]; }
@@ -281,7 +300,7 @@ class GlowWeatherDashboard extends HTMLElement {
     return `<ha-icon icon="${ic}" style="color:${CCOL[k] || "#8b91a1"}"></ha-icon>`;
   }
   spark(vals, color, h = 60) {
-    const v = vals.filter((x) => x != null); if (v.length < 2) return `<div class="empty" style="padding:14px">${this.T("Lade …")}</div>`;
+    const v = vals.filter((x) => x != null); if (v.length < 2) return `<div class="empty" style="padding:14px">${this.histMsg()}</div>`;
     const w = 300, mn = Math.min(...v), mx = Math.max(...v), id = `g${this._uid++}`;
     const pts = vals.map((x, i) => [i * w / (vals.length - 1), h - 4 - ((x ?? mn) - mn) / (mx - mn || 1) * (h - 8)]);
     const d = "M" + pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" L");
@@ -377,7 +396,7 @@ class GlowWeatherDashboard extends HTMLElement {
     const E = this._e, H = this._hist || {};
     const S = (k, title, unit, color, d = 1, fallback) => {
       const v = this.n(k), a = H[E[k]]?.avg || (k === "temp" ? H[E.temp_ecowitt]?.avg : null), mn = a && Math.min(...a), mx = a && Math.max(...a);
-      return `<div class="card sp"><h4>${title}</h4><span class="v glow" style="font-size:32px;color:${color}">${this.f(v, d)}</span><span class="u">${unit}</span>${a ? this.spark(a, color) : `<div class="empty" style="padding:14px">${this.T("Lade …")}</div>`}<div class="lab"><span>${a ? this.f(mn, d) : ""}</span><span>24 h</span><span>${a ? this.f(mx, d) : ""}</span></div></div>`;
+      return `<div class="card sp"><h4>${title}</h4><span class="v glow" style="font-size:32px;color:${color}">${this.f(v, d)}</span><span class="u">${unit}</span>${a ? this.spark(a, color) : `<div class="empty" style="padding:14px">${this.histMsg()}</div>`}<div class="lab"><span>${a ? this.f(mn, d) : ""}</span><span>24 h</span><span>${a ? this.f(mx, d) : ""}</span></div></div>`;
     };
     const rainTile = (k, l) => `<div class="tile"><span class="mut">${this.T(l)}</span><br><span class="v info glow">${this.f(this.n(k), 1)}</span><span class="u">mm</span></div>`;
     const bat = (k, n) => { const s = this.st(k); if (!s) return ""; const low = s.state === "on"; return `<div class="tile rec"><span class="dot" style="background:var(--${low ? "red" : "green"});box-shadow:0 0 8px var(--${low ? "red" : "green"})"></span>${this.T("Batterie {n}", { n })}<b class="${low ? "bad" : "ok"}">${this.T(low ? "schwach" : "ok")}</b></div>`; };
@@ -397,7 +416,7 @@ class GlowWeatherDashboard extends HTMLElement {
   rose() {
     const E = this._e, dirs = this._hist?.[E.dir]?.last, spd = this._hist?.[E.wind]?.avg;
     const cur = this.n("dir");
-    if (!dirs || !spd) return `<div class="empty">${this.T("Lade …")}</div>`;
+    if (!dirs || !spd) return `<div class="empty">${this.histMsg()}</div>`;
     const w = Array(16).fill(0);
     dirs.forEach((d, i) => { if (d != null && spd[i] != null) w[Math.round(((d % 360) + 360) % 360 / 22.5) % 16] += spd[i] + 0.5; });
     const mx = Math.max(...w, 1);

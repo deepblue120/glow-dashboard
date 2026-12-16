@@ -17,7 +17,8 @@ Die Datei liegt in `dist/glow-weather-dashboard.js` und wird (HACS kennt pro Rep
 
 1. Datei nach `/config/www/glow-dashboard/glow-weather-dashboard.js` kopieren.
 2. Ressource `/local/glow-dashboard/glow-weather-dashboard.js?v=1` (Typ JavaScript) hinzufügen.
-3. Karte einfügen:
+3. Nach jeder neuen Version die Zahl hinter `?v=` erhöhen (z. B. `?v=2`) und den Browser hart neu laden (Strg+F5, in der App: Cache leeren), sonst läuft die alte Datei weiter.
+4. Karte einfügen:
 
 ```yaml
 type: custom:glow-weather-dashboard
