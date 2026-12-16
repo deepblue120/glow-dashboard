@@ -29,6 +29,11 @@ const DEF = {
   metno: "weather.forecast_home_2", pirate: "weather.pirateweather",
   p_prob: "sensor.pirateweather_precip_probability", p_int: "sensor.pirateweather_precip_intensity",
   p_summary: "sensor.pirateweather_summary", sun: "sun.sun",
+  pv_today: "sensor.solcast_pv_forecast_prognose_heute", pv_tomorrow: "sensor.solcast_pv_forecast_prognose_morgen",
+  pv_d3: "sensor.solcast_pv_forecast_prognose_tag_3", pv_d4: "sensor.solcast_pv_forecast_prognose_tag_4", pv_d5: "sensor.solcast_pv_forecast_prognose_tag_5",
+  pv_d6: "sensor.solcast_pv_forecast_prognose_tag_6", pv_d7: "sensor.solcast_pv_forecast_prognose_tag_7",
+  pv_power: "sensor.solcast_pv_forecast_aktuelle_leistung", pv_peak: "sensor.solcast_pv_forecast_zeitpunkt_spitzenleistung_heute",
+  pv_peak_w: "sensor.solcast_pv_forecast_prognose_spitzenleistung_heute",
 };
 
 const EN = {
@@ -55,7 +60,9 @@ const EN = {
   "Klare Nacht": "Clear night", "Bewölkt": "Cloudy", "Nebel": "Fog", "Hagel": "Hail", "Gewitter": "Thunderstorm",
   "Gewitter mit Regen": "Thunderstorm with rain", "Teils bewölkt": "Partly cloudy", "Starkregen": "Pouring", "Schnee": "Snow",
   "Schneeregen": "Sleet", "Sonnig": "Sunny", "Windig": "Windy", "Windig & bewölkt": "Windy & cloudy", "Außergewöhnlich": "Exceptional",
-  "Wetterstation": "Weather station", "Min": "Min", "Max": "Max", "Niederschlag": "Precipitation",
+  "Wetterstation": "Weather station", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
+  "Beste Ladezeit": "Best charging time", "{d} {a}–{b} Uhr · ca. {v} kWh PV": "{d} {a}–{b} · approx. {v} kWh PV", "Kaum PV-Ertrag erwartet": "Hardly any PV yield expected",
+  "Bereich": "Range", "7 Tage": "7 days", "Aktuell": "Now", "Min": "Min", "Max": "Max", "Niederschlag": "Precipitation",
 };
 const COND = {
   "clear-night": "Klare Nacht", cloudy: "Bewölkt", fog: "Nebel", hail: "Hagel", lightning: "Gewitter",
@@ -449,8 +456,55 @@ class GlowWeatherDashboard extends HTMLElement {
     const uv = this.n("uv"); if (uv != null && uv >= 3) items.push(["mdi:sunglasses", "Sonnenschutz", this.T("UV {v} – Schutz empfohlen", { v: this.f(uv, 0) }), this.T("Ja"), "warn"]);
 
     const recs = items.map(([ic, ti, sub, st, cl]) => `<div class="tile rec"><ha-icon icon="${ic}" style="color:var(--${cl === "ok" ? "green" : cl === "bad" ? "red" : cl === "warn" ? "orange" : cl === "info" ? "cyan" : "muted"})"></ha-icon><div><div>${this.T(ti)}</div><div class="mut">${esc(sub)}</div></div><b class="${cl} glow">${esc(st)}</b></div>`).join("");
-    return `<div class="grid g2"><div class="card"><h4>${this.T("Empfehlungen")}</h4><div class="grid" style="gap:10px">${recs}</div></div>
+    return `<div class="grid g2">${this.pvCard()}<div class="card"><h4>${this.T("Empfehlungen")}</h4><div class="grid" style="gap:10px">${recs}</div></div>
       <div class="grid">${this.sunCard()}${this.moonCard()}</div></div>`;
+  }
+
+  pvHourly(k) {
+    const a = this.st(k)?.attributes?.detailedHourly;
+    return Array.isArray(a) ? a.map((x) => ({ t: new Date(x.period_start), v: +x.pv_estimate || 0, lo: +x.pv_estimate10 || 0, hi: +x.pv_estimate90 || 0 })) : null;
+  }
+  pvCard() {
+    const td = this.pvHourly("pv_today"), tm = this.pvHourly("pv_tomorrow");
+    if (!td && !tm) return "";
+    const days = [["Heute", td, "pv_today"], ["Morgen", tm, "pv_tomorrow"]].filter((d) => d[1]);
+    let h0 = 24, h1 = 0, mx = 0.1;
+    days.forEach(([, a]) => a.forEach((x) => { if (x.v > 0.005 || x.hi > 0.02) { h0 = Math.min(h0, x.t.getHours()); h1 = Math.max(h1, x.t.getHours()); } mx = Math.max(mx, x.v); }));
+    if (h0 > h1) { h0 = 8; h1 = 16; }
+    const scale = mx * 1.25, nowH = new Date().getHours(), todayKey = new Date().toDateString();
+    const chart = ([name, a, k]) => {
+      const isToday = name === "Heute", total = this.n(k), at = this.st(k)?.attributes || {};
+      let cols = "";
+      for (let h = h0; h <= h1; h++) {
+        const x = a.find((y) => y.t.getHours() === h && (isToday ? y.t.toDateString() === todayKey : true)) || { v: 0, hi: 0, lo: 0 };
+        const past = isToday && h < nowH, cur = isToday && h === nowH;
+        cols += `<div style="flex:1;height:100%;position:relative;opacity:${past ? .4 : 1}${cur ? ";outline:1px solid rgba(247,183,51,.6);outline-offset:1px;border-radius:4px" : ""}"><i style="position:absolute;left:0;right:0;bottom:0;height:${clamp(x.hi / scale * 100, 0, 100)}%;background:rgba(247,183,51,.16);border-radius:4px"></i><i style="position:absolute;left:12%;right:12%;bottom:0;height:${Math.max(x.v > 0.005 ? 3 : 0, clamp(x.v / scale * 100, 0, 100))}%;background:linear-gradient(var(--gold),rgba(247,183,51,.3));border-radius:4px;box-shadow:0 0 10px rgba(247,183,51,.45)"></i></div>`;
+      }
+      return `<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span class="mut">${this.T(name)}</span><span><b class="glow" style="color:var(--gold);font-weight:300;font-size:20px">${this.f(total, 1)}</b><span class="u">kWh</span><span class="mut sm" style="margin-left:8px">${this.T("Bereich")} ${this.f(+at.estimate10_kwh || null, 1)}–${this.f(+at.estimate90_kwh || null, 1)}</span></span></div><div style="display:flex;gap:4px;height:84px;margin-top:6px">${cols}</div></div>`;
+    };
+    // beste Ladezeit: bestes 3-Stunden-Fenster ab jetzt
+    const all = [...(td || []), ...(tm || [])].sort((a, b) => a.t - b.t).filter((x) => +x.t + HOUR > Date.now());
+    let best = null;
+    for (let i = 0; i + 2 < all.length; i++) {
+      if (all[i + 2].t - all[i].t !== 2 * HOUR) continue;
+      const sum = all[i].v + all[i + 1].v + all[i + 2].v;
+      if (!best || sum > best.sum) best = { sum, t: all[i].t };
+    }
+    let bestTxt = this.T("Kaum PV-Ertrag erwartet"), bestVal = "–", bestCl = "mut";
+    if (best && best.sum >= 0.3) {
+      const d = best.t.toDateString() === todayKey ? this.T("Heute") : this.T("Morgen"), a = best.t.getHours();
+      bestTxt = this.T("{d} {a}–{b} Uhr · ca. {v} kWh PV", { d, a, b: a + 3, v: this.f(best.sum, 1) }); bestVal = `${String(a).padStart(2, "0")}:00`; bestCl = "ok";
+    }
+    // 7-Tage-Übersicht
+    const wk = ["pv_today", "pv_tomorrow", "pv_d3", "pv_d4", "pv_d5", "pv_d6", "pv_d7"].map((k, i) => ({ v: this.n(k), d: new Date(Date.now() + i * 864e5) })).filter((x) => x.v != null);
+    const wmx = Math.max(1, ...wk.map((x) => x.v));
+    const week = wk.length ? `<div class="mut" style="margin:14px 0 6px">${this.T("7 Tage")}</div><div style="display:flex;gap:8px;align-items:flex-end;height:70px">${wk.map((x) => `<div style="flex:1;text-align:center"><div class="sm" style="color:var(--gold)">${this.f(x.v, 1)}</div><div style="height:${Math.max(4, x.v / wmx * 44)}px;background:linear-gradient(var(--gold),rgba(247,183,51,.25));border-radius:4px;box-shadow:0 0 8px rgba(247,183,51,.4);margin:2px 0"></div><div class="mut sm">${x.d.toLocaleDateString(this.lang, { weekday: "short" })}</div></div>`).join("")}</div>` : "";
+    const pw = this.n("pv_power"), pk = this.st("pv_peak")?.state, pkw = this.n("pv_peak_w");
+    const hdr = `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:14px">
+      <div class="tile"><span class="mut">${this.T("Aktuell")}</span><br><span class="v glow" style="color:var(--gold)">${this.f(pw, 2)}</span><span class="u">kW</span></div>
+      <div class="tile"><span class="mut">${this.T("Spitze")}</span><br><span class="v">${pk && pk !== "unknown" && pk !== "unavailable" ? this.hh(pk) : "–"}</span><span class="u">${pkw != null ? this.f(pkw / 1000, 1) + " kW" : ""}</span></div></div>`;
+    return `<div class="card" style="grid-column:1/-1"><h4>${this.T("PV-Prognose (Solcast)")}</h4>${hdr}${days.map(chart).join("")}<div class="lab" style="margin-top:-6px"><span>${h0}:00</span><span>${h1 + 1}:00</span></div>
+      <div class="tile rec" style="margin-top:12px"><ha-icon icon="mdi:ev-station" style="color:var(--${bestCl === "ok" ? "green" : "muted"})"></ha-icon><div><div>${this.T("Beste Ladezeit")}</div><div class="mut">${esc(bestTxt)}</div></div><b class="${bestCl} glow">${bestVal}</b></div>${week}</div>`;
   }
 
   sunCard() {

@@ -11,7 +11,7 @@ Custom Lovelace cards for Home Assistant — dark, modern, card-based.
 
 ## Wetter-Dashboard (`glow-weather-dashboard`)
 
-Vier Tabs: **Jetzt** (Ecowitt-Ist-Werte, Regenband, 24-Stunden-Leiste, Quellenvergleich), **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien), **Vorhersage** (10 Tage Met.no mit Pirate-Weather-Markern, Tippen auf einen Tag zeigt den Stundenverlauf) und **Smart** (Empfehlungen zu Wäsche, Markise, Gießen und Frost, Sonne, Mond).
+Vier Tabs: **Jetzt** (Ecowitt-Ist-Werte, Regenband, 24-Stunden-Leiste, Quellenvergleich), **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien), **Vorhersage** (10 Tage Met.no mit Pirate-Weather-Markern, Tippen auf einen Tag zeigt den Stundenverlauf) und **Smart** (PV-Prognose aus Solcast mit Stundenbalken für heute und morgen, bester Ladezeit und 7-Tage-Übersicht, Empfehlungen zu Wäsche, Markise, Gießen und Frost, Sonne, Mond).
 
 Die Datei liegt in `dist/glow-weather-dashboard.js` und wird (HACS kennt pro Repository nur eine Datei) manuell eingebunden:
 
@@ -33,7 +33,7 @@ entities:
   temp: sensor.wetterstation_garten_outdoor_temperature
   # weitere Schlüssel: feels, hum, dew, press, wind, gust, dir, uv, solar, lux, rain_rate,
   # rain_day, rain_week, rain_month, rain_year, in_temp, in_hum, batt1, batt2,
-  # p_prob, p_int, p_summary, sun
+  # p_prob, p_int, p_summary, sun, pv_today, pv_tomorrow, pv_d3 … pv_d7, pv_power, pv_peak, pv_peak_w
 ```
 
 Vorhersagen kommen über den HA-Websocket (`weather/subscribe_forecast`, stündlich und täglich), die 24-h-Verläufe aus der Historie des Recorders.
