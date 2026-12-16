@@ -11,7 +11,7 @@ Custom Lovelace cards for Home Assistant — dark, modern, card-based.
 
 ## Wetter-Dashboard (`glow-weather-dashboard`)
 
-Drei Tabs: **Jetzt** (kompakter Überblick mit historischen Rekorden (aus den Langzeitstatistiken des Recorders) bei Wind, UV, Druck und Regen, darunter umschaltbar 24 Stunden, 10 Tage mit Met.no und Pirate Weather oder Quellenvergleich; Tippen auf einen Tag zeigt den Stundenverlauf), **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien) und **Smart** (PV-Prognose aus Solcast mit Stundenbalken für heute und morgen, bester Ladezeit und 7-Tage-Übersicht, Empfehlungen zu Wäsche, Markise, Gießen (berücksichtigt Regen der letzten 7 Tage, Kälte und Luftfeuchte) und Frost, Sonne, Mond).
+Zwei Tabs: **Jetzt** (kompakter Überblick mit historischen Rekorden aus den Langzeitstatistiken des Recorders bei Wind, UV, Druck und Regen, darunter umschaltbar 24 Stunden, 10 Tage mit Met.no und Pirate Weather oder Quellenvergleich; Tippen auf einen Tag zeigt den Stundenverlauf; dazu Empfehlungen zu Wäsche, Markise, Gießen (berücksichtigt Regen der letzten 7 Tage, Kälte und Luftfeuchte) und Frost sowie Sonne und Mond) und **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien).
 
 Die Datei liegt in `dist/glow-weather-dashboard.js` und wird (HACS kennt pro Repository nur eine Datei) manuell eingebunden:
 
@@ -34,7 +34,7 @@ entities:
   temp: sensor.temperatur_fuhler_therme_temperatur  # Hauptquelle Außentemperatur
   # weitere Schlüssel: feels, hum, dew, press, wind, gust, dir, uv, solar, lux, rain_rate,
   # rain_day, rain_week, rain_month, rain_year, in_temp, in_hum, batt1, batt2,
-  # temp_ecowitt, tmax, tmin, p_prob, p_int, p_summary, sun, pv_today, pv_tomorrow, pv_d3 … pv_d7, pv_power, pv_peak, pv_peak_w
+  # temp_ecowitt, tmax, tmin, p_prob, p_int, p_summary, sun
 ```
 
 Vorhersagen kommen über den HA-Websocket (`weather/subscribe_forecast`, stündlich und täglich), die 24-h-Verläufe aus der Historie des Recorders.
