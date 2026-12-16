@@ -7,6 +7,36 @@ Custom Lovelace cards for Home Assistant — dark, modern, card-based.
 | Karte | Beschreibung |
 |-------|-------------|
 | `custom:mg-car-dashboard` | Auto-Seite mit evcc, ev_assistant, Fahrtenbuch |
+| `custom:glow-weather-dashboard` | Wetter-Dashboard mit Ecowitt, Met.no und Pirate Weather |
+
+## Wetter-Dashboard (`glow-weather-dashboard`)
+
+Vier Tabs: **Jetzt** (Ecowitt-Ist-Werte, Regenband, 24-Stunden-Leiste, Quellenvergleich), **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien), **Vorhersage** (10 Tage Met.no mit Pirate-Weather-Markern, Tippen auf einen Tag zeigt den Stundenverlauf) und **Smart** (Empfehlungen zu Wäsche, Markise, Gießen und Frost, Sonne, Mond).
+
+Die Datei liegt in `dist/glow-weather-dashboard.js` und wird (HACS kennt pro Repository nur eine Datei) manuell eingebunden:
+
+1. Datei nach `/config/www/glow-dashboard/glow-weather-dashboard.js` kopieren.
+2. Ressource `/local/glow-dashboard/glow-weather-dashboard.js?v=1` (Typ JavaScript) hinzufügen.
+3. Karte einfügen:
+
+```yaml
+type: custom:glow-weather-dashboard
+```
+
+Ohne weitere Angaben erwartet die Karte diese Entities. Jede lässt sich mit `entities:` überschreiben:
+
+```yaml
+type: custom:glow-weather-dashboard
+entities:
+  metno: weather.forecast_home_2
+  pirate: weather.pirateweather
+  temp: sensor.wetterstation_garten_outdoor_temperature
+  # weitere Schlüssel: feels, hum, dew, press, wind, gust, dir, uv, solar, lux, rain_rate,
+  # rain_day, rain_week, rain_month, rain_year, in_temp, in_hum, batt1, batt2,
+  # p_prob, p_int, p_summary, sun
+```
+
+Vorhersagen kommen über den HA-Websocket (`weather/subscribe_forecast`, stündlich und täglich), die 24-h-Verläufe aus der Historie des Recorders.
 
 ## Screenshots
 
