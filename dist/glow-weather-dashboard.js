@@ -41,7 +41,7 @@ const EN = {
   "Taupunkt": "Dew point", "Solarstrahlung": "Solar radiation", "Windstärke": "Wind speed", "Windrose (24 h)": "Wind rose (24 h)",
   "Regen": "Rain", "Woche": "Week", "Monat": "Month", "Jahr": "Year", "Innen & Sensoren": "Indoor & sensors",
   "Innen": "Indoor", "Außen": "Outdoor", "Batterie {n}": "Battery {n}", "ok": "ok", "schwach": "low",
-  "10-Tage-Vorhersage": "10-day forecast", "Balken: Met.no · Striche: Pirate Weather": "Bar: Met.no · marks: Pirate Weather",
+  "10-Tage-Vorhersage": "10-day forecast", "Balken: Met.no · Striche und P: Pirate Weather": "Bar: Met.no · marks: Pirate Weather",
   "uneinig": "sources differ", "Empfehlungen": "Recommendations", "Wäsche draußen": "Laundry outside",
   "Markise": "Awning", "Gießen": "Watering", "Frost": "Frost", "Sonnenschutz": "Sun protection",
   "Ja": "Yes", "Nein": "No", "Einfahren": "Retract", "Unnötig": "Not needed", "Möglich": "Possible", "Warnung": "Warning",
@@ -218,7 +218,7 @@ class GlowWeatherDashboard extends HTMLElement {
   }
   // Tageshöchstwerte aus den Langzeitstatistiken des Recorders (Böen, UV, Druck, Regenrate)
   async _loadStats() {
-    const E = this._e, ids = [...new Set(["gust", "uv", "press", "rain_rate"].map((k) => E[k]).filter((id) => id && this._hass.states[id]))];
+    const E = this._e, ids = [...new Set(["gust", "uv", "press", "rain_rate", "temp", "temp_ecowitt"].map((k) => E[k]).filter((id) => id && this._hass.states[id]))];
     if (!ids.length) return;
     const now = new Date(), start = new Date(now); start.setHours(0, 0, 0, 0);
     const run = (period) => this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: now.toISOString(), statistic_ids: ids, period, types: ["max", "min"] });
@@ -417,7 +417,7 @@ class GlowWeatherDashboard extends HTMLElement {
 
     const fv = this._fv || "h";
     const seg = [["h", "24 Stunden"], ["d", "10 Tage"], ["c", "Quellen"]].map(([k, l]) => `<button class="sg ${k === fv ? "a" : ""}" data-fv="${k}">${this.T(l)}</button>`).join("");
-    const title = fv === "h" ? `${this.T("Nächste 24 Stunden")} · ${this._fc.mh?.length ? "Met.no" : "Pirate Weather"}` : fv === "d" ? `${this.T("10-Tage-Vorhersage")} · ${this.T("Balken: Met.no · Striche: Pirate Weather")}` : this.T("Quellenvergleich");
+    const title = fv === "h" ? `${this.T("Nächste 24 Stunden")} · ${this._fc.mh?.length ? "Met.no" : "Pirate Weather"}` : fv === "d" ? `${this.T("10-Tage-Vorhersage")} · ${this.T("Balken: Met.no · Striche und P: Pirate Weather")}` : this.T("Quellenvergleich");
     const body = fv === "h" ? `<div class="hours">${strip}</div>` : fv === "d" ? this.dailyView() : this.cmpView();
 
     return `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:12px">
@@ -433,15 +433,21 @@ class GlowWeatherDashboard extends HTMLElement {
         <div class="tile"><h4>${this.T("UV-Index")}</h4><span class="v glow" style="color:${uvc}">${this.f(uv, 0)}</span><div class="tb" style="margin:6px 0 4px"><i style="left:0;width:${clamp((uv ?? 0) / 11 * 100, 3, 100)}%;background:${uvc};box-shadow:0 0 8px ${uvc}"></i></div><div class="s2">${rline(R.uv_max, st("uv")?.max, 1, "")}</div></div>
         <div class="tile"><h4>${this.T("Druck")}</h4><span class="v">${this.f(press, 0)}</span><span class="u">hPa ${trend}</span><div class="s2">${this._ptr != null ? `${this._ptr > 0 ? "+" : "−"}${this.f(Math.abs(this._ptr), 1)} ${this.T("in 3 h")}` : "&nbsp;"}<br>${pmax ? `${this.T("Max")} ${rfmt(pmax, 0, "", true)}${pmin ? ` · ${this.T("Min")} ${this.f(pmin.v, 0)}` : ""}` : "&nbsp;"}</div></div>
         <div class="tile"><h4>${this.T("Regen heute")}</h4><span class="v info glow">${this.f(rd, 1)}</span><span class="u">mm</span><div class="s2">${this.T("Rate")} ${this.f(rr, 1)} mm/h<br>${rainRec ? `${this.T("Rekord")} ${rfmt(rainRec, 1, "mm/" + this.T("Tag"), true)}` : "&nbsp;"}</div></div>
-        ${this.extTile("tmax", "max_datetime", "Höchstwert")}${this.extTile("tmin", "min_datetime", "Tiefstwert")}
+        ${this.extTile("tmax", "max_datetime", "Höchstwert", true)}${this.extTile("tmin", "min_datetime", "Tiefstwert", false)}
       </div></div>
+      ${this.recsCard()}
       <div class="card cp mt" style="margin-top:12px"><div class="cardh"><h4>${title}</h4><div class="seg">${seg}</div></div>${body}</div>
-      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px;margin-top:12px;align-items:start">${this.recsCard()}${this.sunCard()}${this.moonCard()}</div>`;
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px;align-items:start">${this.sunCard()}${this.moonCard()}</div>`;
   }
 
-  extTile(k, attr, label) {
-    const v = this.n(k); if (v == null) return "";
-    return `<div class="tile"><h4>${this.T(label)}</h4><span class="v glow" style="color:${tcol(v)}">${this.f(v, 1)}</span><span class="u">°C</span><div class="s2">${esc(this.fmtDT(this.st(k)?.attributes?.[attr]))}&nbsp;</div></div>`;
+  extTile(k, attr, label, hi) {
+    const all = this.n(k), S = this._stats || {}, ts = S[this._e.temp] || S[this._e.temp_ecowitt];
+    const td = ts && (hi ? ts.max : ts.min) != null ? { v: hi ? ts.max : ts.min, t: hi ? ts.maxT : ts.minT } : null;
+    if (all == null && !td) return "";
+    const dt = this.st(k)?.attributes?.[attr];
+    const rec = all != null ? `${this.T("Rekord")} ${this.f(all, 1)}° · ${esc(this.fmtDT(dt, true))}` : "&nbsp;";
+    if (!td) return `<div class="tile"><h4>${this.T(label)}</h4><span class="v glow" style="color:${tcol(all)}">${this.f(all, 1)}</span><span class="u">°C</span><div class="s2">${esc(this.fmtDT(dt))}&nbsp;</div></div>`;
+    return `<div class="tile"><h4>${this.T(label)}</h4><span class="v glow" style="color:${tcol(td.v)}">${this.f(td.v, 1)}</span><span class="u">°C${td.t ? ` · ${this.hh(td.t)}` : ""}</span><div class="s2">${rec}</div></div>`;
   }
 
   cmpView() {
@@ -499,7 +505,11 @@ class GlowWeatherDashboard extends HTMLElement {
   }
 
   dailyView() {
-    const md = this._fc.md || [], pd = this._fc.pd || [], base = md.length ? md : pd;
+    const md = this._fc.md || [], pd = this._fc.pd || [];
+    const dk0 = (d) => new Date(d).toDateString(), mkeys = new Set(md.map((d) => dk0(d.datetime)));
+    const lastMd = md.length ? new Date(md[md.length - 1].datetime) : 0;
+    // Met.no reicht meist nur ~6 Tage; die restlichen Tage kommen von Pirate Weather
+    const base = md.length ? [...md, ...pd.filter((d) => !mkeys.has(dk0(d.datetime)) && new Date(d.datetime) > lastMd).map((d) => ({ ...d, _pirate: true }))] : pd.map((d) => ({ ...d, _pirate: true }));
     if (!base.length) return `<div class="empty">${this.T("Keine Vorhersagedaten")}</div>`;
     const days = base.slice(0, 10), dkey = (d) => new Date(d).toDateString();
     const pmap = new Map(pd.map((d) => [dkey(d.datetime), d]));
@@ -507,11 +517,11 @@ class GlowWeatherDashboard extends HTMLElement {
     const lo = Math.floor(Math.min(...lows, ...[...pmap.values()].map((d) => d.templow ?? 99)) - 1), hi = Math.ceil(Math.max(...highs, ...[...pmap.values()].map((d) => d.temperature ?? -99)) + 1);
     const L = (x) => clamp((x - lo) / (hi - lo) * 100, 0, 100);
     const rows = days.map((d, i) => {
-      const p = md.length ? pmap.get(dkey(d.datetime)) : null, a = d.templow ?? d.temperature, b = d.temperature;
+      const p = d._pirate ? null : pmap.get(dkey(d.datetime)), a = d.templow ?? d.temperature, b = d.temperature;
       const name = i === 0 && new Date(d.datetime).toDateString() === new Date().toDateString() ? this.T("Heute") : new Date(d.datetime).toLocaleDateString(this.lang, { weekday: "short" });
       const disagree = p && (Math.abs((p.temperature ?? b) - b) >= 3 || Math.abs((p.templow ?? a) - a) >= 3 || Math.abs((p.precipitation ?? d.precipitation ?? 0) - (d.precipitation ?? 0)) >= 5);
       const pr = d.precipitation;
-      return `<div class="row" data-day="${i}"><b style="font-weight:400">${name}<div class="mut sm">${new Date(d.datetime).getDate()}.${new Date(d.datetime).getMonth() + 1}.</div></b>${this.icon(d.condition)}
+      return `<div class="row" data-day="${i}"><b style="font-weight:400">${name}<div class="mut sm">${new Date(d.datetime).getDate()}.${new Date(d.datetime).getMonth() + 1}.${d._pirate ? ` · <span title="Pirate Weather" style="color:var(--violet)">P</span>` : ""}</div></b>${this.icon(d.condition)}
         <div class="rng"><span style="color:${tcol(a)}">${this.f(a, 0)}°</span><div class="tb"><i style="left:${L(a)}%;width:${Math.max(2, L(b) - L(a))}%;background:linear-gradient(90deg,${tcol(a)},${tcol(b)});box-shadow:0 0 10px color-mix(in srgb,${tcol(b)} 45%,transparent)"></i>${p ? `<s style="left:${L(p.templow ?? a)}%"></s><s style="left:${L(p.temperature ?? b)}%"></s>` : ""}</div><span style="color:${tcol(b)}">${this.f(b, 0)}°</span></div>
         <div style="text-align:right"><span class="${pr > 0.05 ? "info" : "mut"}">${pr != null ? this.f(pr, 1) + " mm" : ""}</span>${disagree ? `<div class="warn sm glow">⚠ ${this.T("uneinig")}</div>` : ""}</div></div>${this._open === i ? this.dayDetail(d, p) : ""}`;
     }).join("");
@@ -520,8 +530,10 @@ class GlowWeatherDashboard extends HTMLElement {
 
   dayDetail(d, p) {
     const key = new Date(d.datetime).toDateString();
-    const hrs = (this._fc.mh || []).filter((h) => new Date(h.datetime).toDateString() === key);
-    if (hrs.length < 3) return `<div class="detail"><div class="mut">${p ? `Pirate: ${this.f(p.templow, 0)}° / ${this.f(p.temperature, 0)}° · ${this.cond(p.condition)}` : this.T("Keine Vorhersagedaten")}</div></div>`;
+    const onDay = (a) => (a || []).filter((h) => new Date(h.datetime).toDateString() === key);
+    let hrs = onDay(this._fc.mh);
+    if (hrs.length < 3) hrs = onDay(this._fc.ph);
+    if (hrs.length < 3) return `<div class="detail"><div class="mut">${d._pirate ? `Pirate: ${this.f(d.templow, 0)}° / ${this.f(d.temperature, 0)}° · ${this.cond(d.condition)}` : p ? `Pirate: ${this.f(p.templow, 0)}° / ${this.f(p.temperature, 0)}° · ${this.cond(p.condition)}` : this.T("Keine Vorhersagedaten")}</div></div>`;
     const t = hrs.map((h) => h.temperature), pr = hrs.map((h) => h.precipitation ?? 0), mx = Math.max(1, ...pr);
     return `<div class="detail sp"><div class="mut" style="margin-bottom:6px">${this.cond(d.condition)} · ${this.T("Temperatur")} ${this.f(Math.min(...t), 0)}° … ${this.f(Math.max(...t), 0)}°${p ? ` · Pirate ${this.f(p.templow, 0)}° / ${this.f(p.temperature, 0)}° (${this.cond(p.condition)})` : ""}</div>
       ${this.spark(t, tcol(Math.max(...t)), 70)}
@@ -577,7 +589,7 @@ class GlowWeatherDashboard extends HTMLElement {
     const uv = this.n("uv"); if (uv != null && uv >= 3) items.push(["mdi:sunglasses", "Sonnenschutz", this.T("UV {v} – Schutz empfohlen", { v: this.f(uv, 0) }), this.T("Ja"), "warn"]);
 
     const recs = items.map(([ic, ti, sub, st, cl]) => `<div class="tile rec"><ha-icon icon="${ic}" style="color:var(--${cl === "ok" ? "green" : cl === "bad" ? "red" : cl === "warn" ? "orange" : cl === "info" ? "cyan" : "muted"})"></ha-icon><div><div>${this.T(ti)}</div><div class="mut">${esc(sub)}</div></div><b class="${cl} glow">${esc(st)}</b></div>`).join("");
-    return `<div class="card cp recs"><h4>${this.T("Empfehlungen")}</h4><div class="grid" style="gap:7px">${recs}</div></div>`;
+    return `<div class="card cp recs" style="margin-top:12px"><h4>${this.T("Empfehlungen")}</h4><div class="grid" style="gap:7px;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr))">${recs}</div></div>`;
   }
 
   sunCard() {
