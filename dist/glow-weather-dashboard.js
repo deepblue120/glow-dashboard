@@ -215,7 +215,7 @@ class GlowWeatherDashboard extends HTMLElement {
       const out = {};
       for (const id of ids) {
         const pts = (r[id] || []).map((x) => [(x.lu ?? x.last_updated ?? 0) * (x.lu != null ? 1000 : 1), parseFloat(x.s ?? x.state)]).filter((p) => isFinite(p[1]) && isFinite(p[0]));
-        out[id] = this._bucket(pts, +start, +end, 48);
+        if (pts.length >= 2) out[id] = this._bucket(pts, +start, +end, 48);
       }
       this._hist = out; this._dataVer = (this._dataVer || 0) + 1; this._render();
     } catch (e) { console.warn("glow-weather: Verlauf nicht ladbar", e); }
