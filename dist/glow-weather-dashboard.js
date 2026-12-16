@@ -19,12 +19,12 @@ if (!document.getElementById("glow-weather-font") && !document.getElementById("m
 
 const P = "sensor.wetterstation_garten_";
 const DEF = {
-  temp: P + "outdoor_temperature", feels: P + "feels_like_temperature", hum: P + "humidity", dew: P + "dewpoint",
+  temp: "sensor.temperatur_fuhler_therme_temperatur", temp_ecowitt: P + "outdoor_temperature", feels: P + "feels_like_temperature", hum: P + "humidity", dew: P + "dewpoint",
   press: P + "relative_pressure", wind: P + "wind_speed", gust: P + "wind_gust", dir: P + "wind_direction",
   maxgust: P + "max_daily_gust", uv: P + "uv_index", solar: P + "solar_radiation", lux: P + "solar_lux",
   rain_rate: P + "rain_rate", rain_day: P + "daily_rain_rate", rain_week: P + "weekly_rain_rate",
   rain_month: P + "monthly_rain_rate", rain_year: P + "yearly_rain_rate",
-  therme: "sensor.temperatur_fuhler_therme_temperatur", tmax: "sensor.aussentemperatur_max", tmin: "sensor.aussentemperatur_min",
+  tmax: "sensor.aussentemperatur_max", tmin: "sensor.aussentemperatur_min",
   in_temp: P + "indoor_temperature", in_hum: P + "indoor_humidity",
   batt1: "binary_sensor.wetterstation_garten_wh65_battery", batt2: "binary_sensor.wetterstation_garten_wh25_battery",
   metno: "weather.forecast_home_2", pirate: "weather.pirateweather",
@@ -207,7 +207,7 @@ class GlowWeatherDashboard extends HTMLElement {
     (s || []).forEach((p) => p.then((u) => u()).catch(() => {}));
   }
   async _loadHistory() {
-    const E = this._e, ids = ["temp", "hum", "dew", "press", "solar", "wind", "dir", "gust"].map((k) => E[k]).filter((id) => id && this._hass.states[id]);
+    const E = this._e, ids = ["temp", "temp_ecowitt", "hum", "dew", "press", "solar", "wind", "dir", "gust"].map((k) => E[k]).filter((id) => id && this._hass.states[id]);
     if (!ids.length) return;
     try {
       const end = new Date(), start = new Date(end - 24 * HOUR);
@@ -239,7 +239,16 @@ class GlowWeatherDashboard extends HTMLElement {
   }
   f(v, d = 1) { return v == null || !isFinite(v) ? "–" : v.toLocaleString(this.lang, { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false }); }
   st(k) { return this._hass?.states[this._e[k]]; }
-  n(k) { const s = this.st(k); const v = s ? parseFloat(s.state) : NaN; return isFinite(v) ? v : null; }
+  raw(k) { const s = this.st(k); const v = s ? parseFloat(s.state) : NaN; return isFinite(v) ? v : null; }
+  // Außentemperatur: Therme-Fühler ist die Hauptquelle, Ecowitt der Rückfall
+  n(k) { const v = this.raw(k); return v == null && k === "temp" ? this.raw("temp_ecowitt") : v; }
+  // gefühlte Temperatur aus Hauptquelle, Luftfeuchte und Wind (Apparent Temperature, BOM)
+  feelsLike() {
+    const t = this.n("temp"), rh = this.n("hum"), w = this.n("wind");
+    if (t == null || rh == null || w == null) return this.n("feels") ?? this.attr("pirate", "apparent_temperature");
+    const e = rh / 100 * 6.105 * Math.exp(17.27 * t / (237.7 + t));
+    return t + 0.33 * e - 0.70 * (w / 3.6) - 4.0;
+  }
   attr(k, a) { const v = parseFloat(this.st(k)?.attributes?.[a]); return isFinite(v) ? v : null; }
   hh(d) { return new Date(d).toLocaleTimeString(this.lang, { hour: "2-digit", minute: "2-digit" }); }
   fmtDT(v) {
@@ -300,7 +309,7 @@ class GlowWeatherDashboard extends HTMLElement {
   dailyList() { return this._fc.md && this._fc.md.length ? this._fc.md : this._fc.pd || []; }
 
   tNow() {
-    const t = this.val("temp", "temperature"), feels = this.n("feels") ?? this.attr("pirate", "apparent_temperature");
+    const t = this.val("temp", "temperature"), feels = this.feelsLike();
     const hum = this.val("hum", "humidity"), col = tcol(t);
     const frac = clamp(((t ?? 0) + 15) / 50, 0.03, 1);
     const c = this.st("metno")?.state || this.st("pirate")?.state;
@@ -325,7 +334,7 @@ class GlowWeatherDashboard extends HTMLElement {
     }).join("") : `<div class="empty" style="width:100%">${this.T("Keine Vorhersagedaten")}</div>`;
 
     return `<div class="grid g2" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1.4fr))">
-      <div class="card"><h4>${this.T("Jetzt")} · Ecowitt</h4><div class="hero">
+      <div class="card"><h4>${this.T("Jetzt")} · ${this.T("Außen")}</h4><div class="hero">
         <div class="ring" style="background:conic-gradient(${col} 0 ${(frac * 100).toFixed(1)}%,rgba(255,255,255,.06) 0);box-shadow:0 0 40px color-mix(in srgb,${col} 38%,transparent)"><div><div class="big glow" style="color:${col}">${this.f(t)}°</div><div class="mut">${this.T("gefühlt {v}", { v: this.f(feels) + "°" })}</div></div></div>
         <div style="flex:1;min-width:220px"><div class="cond">${c ? this.icon(c, Date.now()) : ""}${esc(this.cond(c))}</div>
           <div class="mut" style="margin:6px 0 14px">${hi != null ? `${this.T("Max")} ${this.f(hi, 0)}° · ${this.T("Min")} ${this.f(lo, 0)}° · ` : ""}${this.T("Feuchte")} ${this.f(hum, 0)} %${sum ? `<br>${esc(sum)}` : ""}</div>
@@ -352,10 +361,10 @@ class GlowWeatherDashboard extends HTMLElement {
     const E = this.st("temp"), M = this.st("metno"), Pw = this.st("pirate");
     const row = (lab, col, e, m, p, d, u, x) => `<tr><td>${lab}</td><td style="color:${col(e)}">${e == null ? "–" : this.f(e, d) + u}</td><td style="color:${col(m)}">${m == null ? "–" : this.f(m, d) + u}</td><td style="color:${col(p)}">${p == null ? "–" : this.f(p, d) + u}</td>${hasT ? `<td style="color:${col(x)}">${x == null ? "–" : this.f(x, d) + u}</td>` : ""}</tr>`;
     const g = (a) => (x) => "var(--text)";
-    const hasT = this.n("therme") != null;
+    const hasT = this.raw("temp") != null;
     const a = (st, k) => { const v = parseFloat(st?.attributes?.[k]); return isFinite(v) ? v : null; };
     return `<div class="card mt"><h4>${this.T("Quellenvergleich")}</h4><table class="cmp"><tr><th></th><th>Ecowitt</th><th>Met.no</th><th>Pirate</th>${hasT ? `<th>${this.T("Therme")}</th>` : ""}</tr>
-      ${row(this.T("Temperatur"), tcol, this.n("temp"), a(M, "temperature"), a(Pw, "temperature"), 1, "°", this.n("therme"))}
+      ${row(this.T("Temperatur"), tcol, this.raw("temp_ecowitt"), a(M, "temperature"), a(Pw, "temperature"), 1, "°", this.raw("temp"))}
       ${row(this.T("gefühlt {v}", { v: "" }).trim(), tcol, this.n("feels"), null, a(Pw, "apparent_temperature"), 1, "°")}
       ${row(this.T("Feuchte"), g(), this.n("hum"), a(M, "humidity"), a(Pw, "humidity"), 0, " %")}
       ${row(this.T("Wind"), g(), this.n("wind"), a(M, "wind_speed"), a(Pw, "wind_speed"), 0, " km/h")}
@@ -367,7 +376,7 @@ class GlowWeatherDashboard extends HTMLElement {
   tStation() {
     const E = this._e, H = this._hist || {};
     const S = (k, title, unit, color, d = 1, fallback) => {
-      const v = this.n(k), a = H[E[k]]?.avg, mn = a && Math.min(...a), mx = a && Math.max(...a);
+      const v = this.n(k), a = H[E[k]]?.avg || (k === "temp" ? H[E.temp_ecowitt]?.avg : null), mn = a && Math.min(...a), mx = a && Math.max(...a);
       return `<div class="card sp"><h4>${title}</h4><span class="v glow" style="font-size:32px;color:${color}">${this.f(v, d)}</span><span class="u">${unit}</span>${a ? this.spark(a, color) : `<div class="empty" style="padding:14px">${this.T("Lade …")}</div>`}<div class="lab"><span>${a ? this.f(mn, d) : ""}</span><span>24 h</span><span>${a ? this.f(mx, d) : ""}</span></div></div>`;
     };
     const rainTile = (k, l) => `<div class="tile"><span class="mut">${this.T(l)}</span><br><span class="v info glow">${this.f(this.n(k), 1)}</span><span class="u">mm</span></div>`;
@@ -381,8 +390,7 @@ class GlowWeatherDashboard extends HTMLElement {
       <div class="card"><h4>${this.T("Innen & Sensoren")}</h4><div class="grid" style="gap:8px">
         <div class="tile rec"><span class="dot" style="background:var(--cyan);box-shadow:0 0 8px var(--cyan)"></span>${this.T("Außen")}<b>${this.f(this.n("temp"), 1)}° · ${this.f(this.n("hum"), 0)} %</b></div>
         <div class="tile rec"><span class="dot" style="background:var(--gold);box-shadow:0 0 8px var(--gold)"></span>${this.T("Innen")}<b>${this.f(this.n("in_temp"), 1)}° · ${this.f(this.n("in_hum"), 0)} %</b></div>
-        ${this.n("therme") != null ? `<div class="tile rec"><span class="dot" style="background:var(--orange);box-shadow:0 0 8px var(--orange)"></span>${this.T("Therme")}<b>${this.f(this.n("therme"), 1)}°</b></div>` : ""}
-        <div class="tile rec"><span class="dot" style="background:var(--violet);box-shadow:0 0 8px var(--violet)"></span>Lux<b>${this.f(this.n("lux"), 1)} lx</b></div>
+                <div class="tile rec"><span class="dot" style="background:var(--violet);box-shadow:0 0 8px var(--violet)"></span>Lux<b>${this.f(this.n("lux"), 1)} lx</b></div>
         ${bat("batt1", "WH65")}${bat("batt2", "WH25")}</div></div></div>`;
   }
 

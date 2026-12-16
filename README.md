@@ -30,10 +30,10 @@ type: custom:glow-weather-dashboard
 entities:
   metno: weather.forecast_home_2
   pirate: weather.pirateweather
-  temp: sensor.wetterstation_garten_outdoor_temperature
+  temp: sensor.temperatur_fuhler_therme_temperatur  # Hauptquelle Außentemperatur
   # weitere Schlüssel: feels, hum, dew, press, wind, gust, dir, uv, solar, lux, rain_rate,
   # rain_day, rain_week, rain_month, rain_year, in_temp, in_hum, batt1, batt2,
-  # therme, tmax, tmin, p_prob, p_int, p_summary, sun, pv_today, pv_tomorrow, pv_d3 … pv_d7, pv_power, pv_peak, pv_peak_w
+  # temp_ecowitt, tmax, tmin, p_prob, p_int, p_summary, sun, pv_today, pv_tomorrow, pv_d3 … pv_d7, pv_power, pv_peak, pv_peak_w
 ```
 
 Vorhersagen kommen über den HA-Websocket (`weather/subscribe_forecast`, stündlich und täglich), die 24-h-Verläufe aus der Historie des Recorders.
