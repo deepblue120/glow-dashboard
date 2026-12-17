@@ -56,7 +56,7 @@ const EN = {
   "Klare Nacht": "Clear night", "Bewölkt": "Cloudy", "Nebel": "Fog", "Hagel": "Hail", "Gewitter": "Thunderstorm",
   "Gewitter mit Regen": "Thunderstorm with rain", "Teils bewölkt": "Partly cloudy", "Starkregen": "Pouring", "Schnee": "Snow",
   "Schneeregen": "Sleet", "Sonnig": "Sunny", "Windig": "Windy", "Windig & bewölkt": "Windy & cloudy", "Außergewöhnlich": "Exceptional",
-  "Wetterstation": "Weather station", "Rekord": "Record", "in 7 Tagen": "in 7 days", "erwartet": "expected", "24 Stunden": "24 hours", "10 Tage": "10 days", "Quellen": "Sources", "Höchstwert": "High", "Tiefstwert": "Low", "Therme": "Boiler", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
+  "Wetterstation": "Weather station", "Schlecht": "Poor", "Zu kalt und zu feucht": "Too cold and too humid", "Zu feucht": "Too humid", "Zu kalt": "Too cold", "Trocknet kaum": "Barely dries", "Trocknet nur langsam": "Dries only slowly", "Rekord": "Record", "in 7 Tagen": "in 7 days", "erwartet": "expected", "24 Stunden": "24 hours", "10 Tage": "10 days", "Quellen": "Sources", "Höchstwert": "High", "Tiefstwert": "Low", "Therme": "Boiler", "PV-Prognose (Solcast)": "PV forecast (Solcast)", "Morgen": "Tomorrow", "Spitze": "Peak",
   "Beste Ladezeit": "Best charging time", "{d} {a}–{b} Uhr · ca. {v} kWh PV": "{d} {a}–{b} · approx. {v} kWh PV", "Kaum PV-Ertrag erwartet": "Hardly any PV yield expected",
   "Bereich": "Range", "7 Tage": "7 days", "Aktuell": "Now", "Min": "Min", "Max": "Max", "Niederschlag": "Precipitation",
 };
@@ -547,13 +547,22 @@ class GlowWeatherDashboard extends HTMLElement {
     const next = (arr, h) => arr.filter((x) => new Date(x.datetime) < now + h * HOUR);
     const rainy = (x) => (x.precipitation ?? 0) > 0.1 || (x.precipitation_probability ?? 0) >= 50;
     const items = [];
-    // Wäsche
+    // Wäsche: kein Regen UND Trocknungswetter (Dampfdruckdefizit aus Temperatur und Luftfeuchte)
     {
       const all = [...next(hrs, 12), ...next(ph, 12)].sort((a, b) => new Date(a.datetime) - new Date(b.datetime));
-      const r = all.find(rainy);
-      if (!hrs.length && !ph.length) items.push(["mdi:tshirt-crew", "Wäsche draußen", this.T("Keine Vorhersagedaten"), "–", "mut"]);
-      else if (!r) items.push(["mdi:tshirt-crew", "Wäsche draußen", this.T("Trocken in den nächsten 12 h"), this.T("Ja"), "ok"]);
-      else { const wet = (this.n("rain_rate") ?? 0) > 0 || +new Date(r.datetime) - now < 2 * HOUR; items.push(["mdi:tshirt-crew", "Wäsche draußen", this.T("Regen ab {t}", { t: this.hh(r.datetime) }), wet ? this.T("Nein") : this.T("Ja"), wet ? "bad" : "warn"]); }
+      const r = all.find(rainy), ic = "mdi:tshirt-crew";
+      const t = this.n("temp") ?? this.attr("metno", "temperature"), hum = this.val("hum", "humidity");
+      const vpd = t != null && hum != null ? 6.112 * Math.exp(17.62 * t / (243.12 + t)) * (1 - hum / 100) : null;   // hPa; unter ~2 trocknet kaum, ab ~4 gut
+      const facts = t != null && hum != null ? ` · ${this.f(t, 0)}° · ${this.f(hum, 0)} %` : "";
+      const rainNow = (this.n("rain_rate") ?? 0) > 0 || (r && +new Date(r.datetime) - now < 2 * HOUR);
+      if (!hrs.length && !ph.length && vpd == null) items.push([ic, "Wäsche draußen", this.T("Keine Vorhersagedaten"), "–", "mut"]);
+      else if (rainNow) items.push([ic, "Wäsche draußen", this.T("Regen ab {t}", { t: this.hh(r ? r.datetime : Date.now()) }) + facts, this.T("Nein"), "bad"]);
+      else if (vpd != null && (t < 3 || vpd < 2)) {
+        const why = t < 12 && hum >= 80 ? "Zu kalt und zu feucht" : hum >= 85 ? "Zu feucht" : t < 5 ? "Zu kalt" : "Trocknet kaum";
+        items.push([ic, "Wäsche draußen", this.T(why) + facts, this.T("Nein"), "bad"]);
+      } else if (vpd != null && vpd < 4) items.push([ic, "Wäsche draußen", this.T("Trocknet nur langsam") + facts, this.T("Schlecht"), "warn"]);
+      else if (r) items.push([ic, "Wäsche draußen", this.T("Trocken bis {t}", { t: this.hh(r.datetime) }) + facts, this.T("Ja"), "warn"]);
+      else items.push([ic, "Wäsche draußen", this.T("Trocken in den nächsten 12 h") + facts, this.T("Ja"), "ok"]);
     }
     // Markise
     {

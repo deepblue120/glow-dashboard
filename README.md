@@ -11,7 +11,7 @@ Custom Lovelace cards for Home Assistant — dark, modern, card-based.
 
 ## Wetter-Dashboard (`glow-weather-dashboard`)
 
-Zwei Tabs: **Jetzt** (kompakter Überblick mit historischen Rekorden aus den Langzeitstatistiken des Recorders bei Wind, UV, Druck und Regen, darunter Empfehlungen, dann umschaltbar 24 Stunden, 10 Tage (Met.no, ab Tag 7 Pirate Weather) oder Quellenvergleich; Tippen auf einen Tag zeigt den Stundenverlauf; die Empfehlungen betreffen Wäsche, Markise, Gießen (berücksichtigt Regen der letzten 7 Tage, Kälte und Luftfeuchte) und Frost; unten Sonne und Mond. Höchst- und Tiefstwert zeigen den Tageswert groß und den Rekord darunter) und **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien).
+Zwei Tabs: **Jetzt** (kompakter Überblick mit historischen Rekorden aus den Langzeitstatistiken des Recorders bei Wind, UV, Druck und Regen, darunter Empfehlungen, dann umschaltbar 24 Stunden, 10 Tage (Met.no, ab Tag 7 Pirate Weather) oder Quellenvergleich; Tippen auf einen Tag zeigt den Stundenverlauf; die Empfehlungen betreffen Wäsche (kein Regen und Trocknungswetter aus Temperatur und Luftfeuchte), Markise, Gießen (berücksichtigt Regen der letzten 7 Tage, Kälte und Luftfeuchte) und Frost; unten Sonne und Mond. Höchst- und Tiefstwert zeigen den Tageswert groß und den Rekord darunter) und **Station** (24-h-Verläufe, Windrose, Regensummen, Innen und Batterien).
 
 Die Datei liegt in `dist/glow-weather-dashboard.js` und wird (HACS kennt pro Repository nur eine Datei) manuell eingebunden:
 
