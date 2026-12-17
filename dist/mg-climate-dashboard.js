@@ -57,7 +57,7 @@ const DEFAULT = {
   burn_threshold: 30,         // Therme-Leistung > W = brennt
   full_valve: 90,             // Ventil ab x % = „voll offen“ (Wärme-Check)
   short_gap: 1,               // ab x K unter Soll = „zu kalt“ (Wärme-Check)
-  therme_show: "floors",     // Therme-Kachel: "floors" (nur Etagen-Reiter), "all" (nur Reiter Alle) oder "both"
+  therme_show: "none",       // Therme-Kachel auf den Etagen-Reitern: "none" (aus), "floors", "all" (nur Reiter Alle) oder "both"
   // outdoor: "sensor.…"     // Außentemperatur für die Analyse (sonst Therme-Wert mit key: outdoor)
   short_minutes: 60,          // so lange am Stück „Ventil auf + zu kalt“, bevor „Wärme kommt nicht an“ gemeldet wird
   // Optional pro Raum: valve: "sensor.…" (Ventilstellung in %). Sonst Attribute valve_position / pi_heating_demand; ohne Wert gilt hvac_action „heating“ als „Ventil auf“.
@@ -105,14 +105,16 @@ const DEFAULT = {
     power: "sensor.brennwerttherme_switch_0_power",
     mode: "select.gasverbrauch_modus_therme",
     winter: "input_boolean.therme_wintermodus",
+    condense_below: 55,         // Rücklauf unter diesem Wert = Brennwertnutzung möglich (°C)
+    room_ref: 20,               // Raum-Bezugstemperatur für die Heizkurven-Faustformel (°C)
     // key: flow / ret / outdoor werden für die Analyse (Verlauf, Spreizung) verwendet
     values: [
       { name: "Vorlauf",     key: "flow",    entity: "sensor.temperatur_heizung_vorlauf_temperature",  icon: "mdi:thermometer-chevron-up",   color: "#f87171" },
       { name: "Rücklauf",    key: "ret",     entity: "sensor.temperatur_heizung_nachlauf_temperature", icon: "mdi:thermometer-chevron-down", color: "#fdba74" },
       { name: "Wasser",      entity: "sensor.shellyplus1pm_d48afc779fe0_temperature",  icon: "mdi:water-thermometer",        color: "#60a5fa" },
       { name: "Garten",      key: "outdoor", entity: "sensor.temperatursensor_garten_temperature",     icon: "mdi:sun-thermometer",          color: "#f7b733" },
-      { name: "Sollvorlauf", entity: "input_number.therme_einstellung_vorlauf",        icon: "mdi:thermometer-check",        color: "#34d399" },
-      { name: "Heizkurve",   entity: "input_number.therme_einstellung_kurve",          icon: "mdi:chart-bell-curve-cumulative", color: "#34d399", unit: "" },
+      { name: "Sollvorlauf", key: "soll", entity: "input_number.therme_einstellung_vorlauf",        icon: "mdi:thermometer-check",        color: "#34d399" },
+      { name: "Heizkurve",   key: "curve", entity: "input_number.therme_einstellung_kurve",          icon: "mdi:chart-bell-curve-cumulative", color: "#34d399", unit: "" },
       { name: "Fühler",      entity: "sensor.temperatur_fuhler_therme_temperatur",     icon: "mdi:thermometer-lines",        color: "#34d399" },
     ],
   },
@@ -216,6 +218,8 @@ ha-icon{--mdc-icon-size:22px;display:inline-flex}
 .crow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;background:var(--tile);border:1px solid var(--tileb);width:100%}
 .crow:hover{border-color:rgba(255,255,255,.14)}
 .crow .dot{width:10px;height:10px;border-radius:50%;background:var(--cc);box-shadow:0 0 8px var(--cc);flex:none}
+.crow.verdict{border-color:color-mix(in srgb,var(--cc) 40%,transparent);background:color-mix(in srgb,var(--cc) 8%,transparent)}
+.crow.verdict .cn{font-size:16px}
 .crow .cn{font-weight:600;font-size:15.5px;min-width:110px}
 .crow .cs{font-size:13.5px;color:var(--cc);font-weight:600;flex:1;min-width:0}
 .crow .cm{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
@@ -642,16 +646,27 @@ class MgClimateDashboard extends HTMLElement {
     let lo = o.min, hi = o.max, any = false, dl = Infinity, dh = -Infinity;
     for (const l of o.lines) for (const p of l.pts) if (p) { any = true; dl = Math.min(dl, p[1]); dh = Math.max(dh, p[1]); }
     if (!any) return `<div class="empty">Keine Verlaufsdaten</div>`;
-    if (lo == null || hi == null) { const pad = Math.max(0.5, (dh - dl) * 0.12); if (lo == null) lo = dl - pad; if (hi == null) hi = dh + pad; }
-    if (hi - lo < 1e-6) hi = lo + 1;
+    let step;
+    if (lo == null && hi == null) {
+      // „schöne“ Achse: Schritte 1 / 2 / 5 / 10 × 10^n, Grenzen auf volle Schritte
+      const cand = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+      step = cand.find((st) => Math.ceil(dh / st - 1e-9) - Math.floor(dl / st + 1e-9) <= 5) || 1000;
+      lo = Math.floor(dl / step + 1e-9) * step; hi = Math.ceil(dh / step - 1e-9) * step;
+      if (hi - lo < step) hi = lo + step;
+    } else {
+      if (lo == null || hi == null) { const pad = Math.max(0.5, (dh - dl) * 0.12); if (lo == null) lo = dl - pad; if (hi == null) hi = dh + pad; }
+      if (hi - lo < 1e-6) hi = lo + 1;
+      step = (hi - lo) / 4;
+    }
     const x = (t) => L + (t - o.t0) / (o.t1 - o.t0) * pw, y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
     const runs = (pts) => { const out = []; let cur = []; for (const p of pts) { if (!p) { if (cur.length) out.push(cur); cur = []; } else cur.push(p); } if (cur.length) out.push(cur); return out; };
     const path = (pts) => runs(pts).map((r) => r.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("")).join("");
     const area = (pts) => runs(pts).map((r) => `M${x(r[0][0]).toFixed(1)} ${y(lo).toFixed(1)}` + r.map((p) => `L${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("") + `L${x(r[r.length - 1][0]).toFixed(1)} ${y(lo).toFixed(1)}Z`).join("");
     let g = "";
-    for (let i = 0; i <= 4; i++) {
-      const v = lo + (hi - lo) * i / 4, yy = y(v).toFixed(1);
-      g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 6}" y="${(+yy + 3).toFixed(1)}" text-anchor="end">${de(v, o.dec ?? 1)}</text>`;
+    const cnt = Math.max(1, Math.round((hi - lo) / step));
+    for (let i = 0; i <= cnt; i++) {
+      const v = lo + step * i, yy = y(v).toFixed(1);
+      g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 6}" y="${(+yy + 3).toFixed(1)}" text-anchor="end">${de(v, o.dec ?? (step >= 1 - 1e-9 ? 0 : 1))}</text>`;
     }
     const ticks = o.ticks || [0, 1, 2, 3, 4].map((i) => { const t = o.t0 + (o.t1 - o.t0) * i / 4; return [t, hhmm(t)]; });
     for (const [t, lab] of ticks) {
@@ -683,6 +698,43 @@ class MgClimateDashboard extends HTMLElement {
     return m;
   }
 
+  /* ---------- Analyse: Arbeitet die Therme vernünftig? ---------- */
+  // Prüft Takten, Brennwertnutzung (Rücklauf), Spreizung, Vorlauf gegen Einstellung und gegen die Heizkurve (Faustformel, nur Richtwert).
+  _thermeVerdict(m) {
+    const t = this._config.therme, below = t.condense_below ?? 55, room = t.room_ref ?? 20, rows = [];
+    const add = (st, title, d) => rows.push({ st, title, d });
+    if (!m.n) {
+      if (!isNaN(m.outDay) && m.outDay < 8 && m.winter) add("warn", "Kein Betrieb", `Der Brenner hat in 24 h nicht gebrannt, obwohl es Ø ${de(m.outDay, 1)} °C kalt war und der Wintermodus an ist.`);
+      else add("ok", "Kein Betrieb", "In den letzten 24 h hat der Brenner nicht gebrannt.");
+    } else {
+      const tk = m.n >= 10 && m.avg < 5 ? "bad" : m.n >= 6 && m.avg < 10 ? "warn" : "ok";
+      add(tk, "Takten", `${m.n} Starts in 24 h, Ø ${fmtDur(m.avg)} Laufzeit${tk === "ok" ? "" : " – der Brenner schaltet zu oft. Heizkurve senken oder Mindest-Vorlauf/Hysterese prüfen."}`);
+      if (!isNaN(m.retHigh)) {
+        const st = m.retHigh > 0.6 ? "bad" : m.retHigh > 0.25 ? "warn" : "ok";
+        add(st, "Brennwertnutzung", `Rücklauf lag in ${de(m.retHigh * 100, 0)} % der Brennerzeit über ${de(below, 0)} °C${st === "ok" ? " – meist im Brennwertbereich." : ", dann kondensiert die Therme kaum. Vorlauf/Heizkurve senken, hydraulischen Abgleich prüfen."}`);
+      }
+      if (!isNaN(m.spread)) {
+        const st = m.spread < 8 || m.spread > 25 ? "warn" : "ok";
+        add(st, "Spreizung", `Ø ${de(m.spread, 1)} K zwischen Vorlauf und Rücklauf${m.spread < 8 ? " – sehr klein: zu viel Umlauf oder zu hoher Rücklauf." : m.spread > 25 ? " – sehr groß: zu wenig Umlauf (Pumpe/Ventile)." : " – im üblichen Bereich (8–25 K)."}`);
+      }
+      if (!isNaN(m.soll) && isFinite(m.fMax)) {
+        const over = m.fMax - m.soll, st = over > 12 ? "bad" : over > 5 ? "warn" : "ok";
+        add(st, "Vorlauf-Einstellung", `Höchster Vorlauf ${de(m.fMax, 1)} °C bei Einstellung ${de(m.soll, 1)} °C${st === "ok" ? "." : " – die Therme überschwingt deutlich."}`);
+      }
+      if (!isNaN(m.curve) && !isNaN(m.outBurn) && !isNaN(m.fAvg)) {
+        let exp = room + m.curve * (room - m.outBurn);
+        if (!isNaN(m.soll) && m.soll > 0) exp = Math.min(exp, m.soll);
+        const d = m.fAvg - exp, st = d > 8 ? "warn" : d < -10 ? "warn" : "ok";
+        add(st, "Heizkurve", `Ø Vorlauf ${de(m.fAvg, 1)} °C, Richtwert der Kurve ${de(m.curve, 2)} bei Ø ${de(m.outBurn, 1)} °C Außen: ca. ${de(exp, 0)} °C${d > 8 ? " – der Vorlauf liegt deutlich darüber: Kurve zu steil oder Warmwasser-Läufe." : d < -10 ? " – der Vorlauf liegt deutlich darunter: Teillast oder die Therme begrenzt." : "."}`);
+      }
+    }
+    const worst = rows.some((r) => r.st === "bad") ? "bad" : rows.some((r) => r.st === "warn") ? "warn" : "ok";
+    const C = { ok: "#34d399", warn: "#fb923c", bad: "#f87171" }, T = { ok: "arbeitet unauffällig", warn: "hat Auffälligkeiten", bad: "arbeitet nicht sinnvoll" };
+    return `<div class="crow verdict" style="--cc:${C[worst]}"><span class="dot"></span><span class="cn">Therme-Check</span><span class="cs">Die Therme ${T[worst]}</span></div>` +
+      `<div class="cwrap">${rows.map((r) => `<div class="crow" style="--cc:${C[r.st]}"><span class="dot"></span><span class="cn">${esc(r.title)}</span><span class="cs" style="color:var(--text);font-weight:500">${esc(r.d)}</span></div>`).join("")}</div>` +
+      `<div class="note">Richtwerte aus den letzten 24 h. Läufe für Warmwasser sind darin enthalten. Die Kurven-Prüfung nutzt die Faustformel Vorlauf = ${de(room, 0)} °C + Kurve × (${de(room, 0)} °C − Außen).</div>`;
+  }
+
   /* ---------- Analyse: Zentralheizung (nur Anzeige) ---------- */
   _heatingSec() {
     const t = this._config.therme; if (!t) return "";
@@ -700,25 +752,27 @@ class MgClimateDashboard extends HTMLElement {
         ids.r && { pts: toPts(ret, t0, t1), color: "#fdba74", w: 2 },
         ids.o && { pts: toPts(out, t0, t1), color: "#f7b733", w: 1.5, dash: "4 3" },
       ].filter(Boolean);
+      const mean24 = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN; };
       let stats = "", notes = "";
       if (runs) {
         const mins = runs.reduce((a, x) => a + (x[1] - x[0]), 0) / 60, n = runs.length, avg = n ? mins / n : 0;
-        // Vorlauf und Spreizung, solange der Brenner läuft (5-Minuten-Raster)
-        const M = 288, fs = sample(numSeries(h[ids.f]), t0, t1, M), rs = sample(numSeries(h[ids.r]), t0, t1, M);
-        let fSum = 0, dSum = 0, fN = 0, dN = 0;
+        // Kennzahlen, solange der Brenner läuft (5-Minuten-Raster)
+        const M = 288, fs = sample(numSeries(h[ids.f]), t0, t1, M), rs = sample(numSeries(h[ids.r]), t0, t1, M), os = sample(numSeries(h[ids.o]), t0, t1, M);
+        let fSum = 0, dSum = 0, fN = 0, dN = 0, hi = 0, rN = 0, oSum = 0, oN = 0, fMax = -Infinity;
         for (let k = 0; k <= M; k++) {
           const tt = t0 + (t1 - t0) * k / M;
           if (!runs.some((x) => tt >= x[0] && tt <= x[1])) continue;
-          if (fs[k] != null) { fSum += fs[k]; fN++; if (rs[k] != null) { dSum += fs[k] - rs[k]; dN++; } }
+          if (fs[k] != null) { fSum += fs[k]; fN++; fMax = Math.max(fMax, fs[k]); if (rs[k] != null) { dSum += fs[k] - rs[k]; dN++; } }
+          if (rs[k] != null) { rN++; if (rs[k] > (t.condense_below ?? 55)) hi++; }
+          if (os[k] != null) { oSum += os[k]; oN++; }
         }
         const spread = dN ? dSum / dN : NaN;
         stats = this._stat("mdi:fire", "#f87171", fmtDur(mins), "Brenner 24 h") + this._stat("mdi:restart", "#fb923c", String(n), "Starts") +
           this._stat("mdi:timer-outline", "#60a5fa", n ? fmtDur(avg) : "–", "Ø Laufzeit") +
           this._stat("mdi:thermometer-chevron-up", "#f87171", fN ? `${de(fSum / fN, 1)}<small>°</small>` : "–", "Ø Vorlauf (brennt)") +
           this._stat("mdi:swap-vertical", "#34d399", dN ? `${de(spread, 1)}<small>K</small>` : "–", "Spreizung (brennt)");
-        if (n >= 6 && avg < 10) notes += `<div class="note warnn"><b>Takten:</b> ${n} Starts mit durchschnittlich ${fmtDur(avg)} Laufzeit. Der Brenner schaltet häufig – Heizkurve oder Mindest-Vorlauf prüfen.</div>`;
-        if (dN && spread < 8) notes += `<div class="note"><b>Geringe Spreizung</b> (${de(spread, 1)} K): Der Rücklauf liegt nah am Vorlauf, die Brennwertnutzung ist dann eher gering.</div>`;
-        if (!n) notes += `<div class="note">In den letzten 24 h hat der Brenner nicht gebrannt.</div>`;
+        notes += this._thermeVerdict({ n, avg, fAvg: fN ? fSum / fN : NaN, fMax, spread, retHigh: rN ? hi / rN : NaN, rN, outBurn: oN ? oSum / oN : NaN,
+          outDay: mean24(os), soll: this._num(this._tid("soll")), curve: this._num(this._tid("curve")), winter: this._st(t.winter)?.state === "on" });
       }
       // live: Brenner läuft, aber alle bekannten Ventile sind (fast) zu
       const valves = this._rooms().map((r) => this._valve(r, this._st(r.climate))).filter((v) => !isNaN(v));
@@ -925,8 +979,8 @@ class MgClimateDashboard extends HTMLElement {
     if (!r.querySelector(".wrap")) {
       r.innerHTML = `<style>${STYLE}</style><div class="wrap"><div class="head"><div class="tabs"></div><div class="sum"></div></div><div class="body"></div></div>`;
     }
-    const ts = this._config.therme_show || "floors";
-    const showT = this._config.therme && (this._floor === "all" ? ts !== "floors" : ts !== "all");
+    const ts = this._config.therme_show || "none";
+    const showT = this._config.therme && ts !== "none" && (this._floor === "all" ? ts !== "floors" : ts !== "all");
     const bodyHtml = ana ? this._analysis() : (showT ? `<div class="rgrid thermerow">${this._therme()}</div>` : "") + body;
     this._morph(r.querySelector(".tabs"), tabs);
     this._morph(r.querySelector(".sum"), this._summary(sel.map((x) => x[0])));
