@@ -106,12 +106,13 @@ const DEFAULT = {
     mode: "select.gasverbrauch_modus_therme",
     winter: "input_boolean.therme_wintermodus",
     condense_below: 55,         // Rücklauf unter diesem Wert = Brennwertnutzung möglich (°C)
+    dhw_rise: 1.5,              // Speichertemperatur steigt im Brennerlauf um ≥ x K = Warmwasser-Lauf
     room_ref: 20,               // Raum-Bezugstemperatur für die Heizkurven-Faustformel (°C)
     // key: flow / ret / outdoor werden für die Analyse (Verlauf, Spreizung) verwendet
     values: [
       { name: "Vorlauf",     key: "flow",    entity: "sensor.temperatur_heizung_vorlauf_temperature",  icon: "mdi:thermometer-chevron-up",   color: "#f87171" },
       { name: "Rücklauf",    key: "ret",     entity: "sensor.temperatur_heizung_nachlauf_temperature", icon: "mdi:thermometer-chevron-down", color: "#fdba74" },
-      { name: "Wasser",      entity: "sensor.shellyplus1pm_d48afc779fe0_temperature",  icon: "mdi:water-thermometer",        color: "#60a5fa" },
+      { name: "Wasser",      key: "dhw", entity: "sensor.shellyplus1pm_d48afc779fe0_temperature",  icon: "mdi:water-thermometer",        color: "#60a5fa" },
       { name: "Garten",      key: "outdoor", entity: "sensor.temperatursensor_garten_temperature",     icon: "mdi:sun-thermometer",          color: "#f7b733" },
       { name: "Sollvorlauf", key: "soll", entity: "input_number.therme_einstellung_vorlauf",        icon: "mdi:thermometer-check",        color: "#34d399" },
       { name: "Heizkurve",   key: "curve", entity: "input_number.therme_einstellung_kurve",          icon: "mdi:chart-bell-curve-cumulative", color: "#34d399", unit: "" },
@@ -704,8 +705,9 @@ class MgClimateDashboard extends HTMLElement {
     const t = this._config.therme, below = t.condense_below ?? 55, room = t.room_ref ?? 20, rows = [];
     const add = (st, title, d) => rows.push({ st, title, d });
     if (!m.n) {
-      if (!isNaN(m.outDay) && m.outDay < 8 && m.winter) add("warn", "Kein Betrieb", `Der Brenner hat in 24 h nicht gebrannt, obwohl es Ø ${de(m.outDay, 1)} °C kalt war und der Wintermodus an ist.`);
-      else add("ok", "Kein Betrieb", "In den letzten 24 h hat der Brenner nicht gebrannt.");
+      const what = m.hasDhw ? "Heizbetrieb" : "Betrieb";
+      if (!isNaN(m.outDay) && m.outDay < 8 && m.winter) add("warn", `Kein ${what}`, `Der Brenner hat in 24 h nicht geheizt, obwohl es Ø ${de(m.outDay, 1)} °C kalt war und der Wintermodus an ist.`);
+      else add("ok", `Kein ${what}`, `In den letzten 24 h gab es keinen ${what}${m.hasDhw && m.dhwN ? " (nur Warmwasser)" : ""}.`);
     } else {
       const tk = m.n >= 10 && m.avg < 5 ? "bad" : m.n >= 6 && m.avg < 10 ? "warn" : "ok";
       add(tk, "Takten", `${m.n} Starts in 24 h, Ø ${fmtDur(m.avg)} Laufzeit${tk === "ok" ? "" : " – der Brenner schaltet zu oft. Heizkurve senken oder Mindest-Vorlauf/Hysterese prüfen."}`);
@@ -728,24 +730,35 @@ class MgClimateDashboard extends HTMLElement {
         add(st, "Heizkurve", `Ø Vorlauf ${de(m.fAvg, 1)} °C, Richtwert der Kurve ${de(m.curve, 2)} bei Ø ${de(m.outBurn, 1)} °C Außen: ca. ${de(exp, 0)} °C${d > 8 ? " – der Vorlauf liegt deutlich darüber: Kurve zu steil oder Warmwasser-Läufe." : d < -10 ? " – der Vorlauf liegt deutlich darunter: Teillast oder die Therme begrenzt." : "."}`);
       }
     }
+    if (m.hasDhw) add("ok", "Warmwasser", `${m.dhwN} ${m.dhwN === 1 ? "Lauf" : "Läufe"}, zusammen ${fmtDur(m.dhwMin || 0)}${isNaN(m.wNow) ? "" : `, Brauchwasser aktuell ${de(m.wNow, 1)} °C`}. Diese Läufe sind aus den Prüfungen oben herausgerechnet.`);
     const worst = rows.some((r) => r.st === "bad") ? "bad" : rows.some((r) => r.st === "warn") ? "warn" : "ok";
     const C = { ok: "#34d399", warn: "#fb923c", bad: "#f87171" }, T = { ok: "arbeitet unauffällig", warn: "hat Auffälligkeiten", bad: "arbeitet nicht sinnvoll" };
     return `<div class="crow verdict" style="--cc:${C[worst]}"><span class="dot"></span><span class="cn">Therme-Check</span><span class="cs">Die Therme ${T[worst]}</span></div>` +
       `<div class="cwrap">${rows.map((r) => `<div class="crow" style="--cc:${C[r.st]}"><span class="dot"></span><span class="cn">${esc(r.title)}</span><span class="cs" style="color:var(--text);font-weight:500">${esc(r.d)}</span></div>`).join("")}</div>` +
-      `<div class="note">Richtwerte aus den letzten 24 h. Läufe für Warmwasser sind darin enthalten. Die Kurven-Prüfung nutzt die Faustformel Vorlauf = ${de(room, 0)} °C + Kurve × (${de(room, 0)} °C − Außen).</div>`;
+      `<div class="note">Richtwerte aus den letzten 24 h.${m.hasDhw ? "" : " Läufe für Warmwasser sind darin enthalten."} Die Kurven-Prüfung nutzt die Faustformel Vorlauf = ${de(room, 0)} °C + Kurve × (${de(room, 0)} °C − Außen).</div>`;
   }
 
   /* ---------- Analyse: Zentralheizung (nur Anzeige) ---------- */
   _heatingSec() {
     const t = this._config.therme; if (!t) return "";
-    const ids = { p: t.power, f: this._tid("flow"), r: this._tid("ret"), o: this._tid("outdoor") };
+    const ids = { p: t.power, f: this._tid("flow"), r: this._tid("ret"), o: this._tid("outdoor"), w: this._tid("dhw") };
     const h = this._hist("heat", Object.values(ids), 24, false);
     const t1 = Date.now() / 1000, t0 = t1 - 86400;
     const p = this._num(t.power), on = !isNaN(p) && p > this._config.burn_threshold;
     let body;
     if (!h) body = `<div class="empty">Lade Verlauf …</div>`;
     else {
-      const runs = this._burnRuns(h[ids.p], this._config.burn_threshold, t0, t1);
+      const allRuns = this._burnRuns(h[ids.p], this._config.burn_threshold, t0, t1);
+      // Warmwasser-Läufe erkennen: Brauchwassertemperatur steigt während (oder kurz nach) dem Brennerlauf
+      const wS = ids.w ? numSeries(h[ids.w]) : [];
+      const wAt = (tt) => { let v = null; for (const q of wS) { if (q[0] <= tt) v = q[1]; else break; } return v; };
+      const isDhw = (x) => {
+        const v0 = wAt(x[0]); if (v0 == null) return false;
+        let mx = -Infinity; for (const q of wS) if (q[0] >= x[0] && q[0] <= x[1] + 600) mx = Math.max(mx, q[1]);
+        return mx - v0 >= (t.dhw_rise ?? 1.5);
+      };
+      const hasDhw = wS.length > 0;
+      const dhwRuns = allRuns && hasDhw ? allRuns.filter(isDhw) : [], runs = allRuns && hasDhw ? allRuns.filter((x) => !isDhw(x)) : allRuns;
       const N = 144, flow = sample(numSeries(h[ids.f]), t0, t1, N), ret = sample(numSeries(h[ids.r]), t0, t1, N), out = sample(numSeries(h[ids.o]), t0, t1, N);
       const lines = [
         ids.f && { pts: toPts(flow, t0, t1), color: "#f87171", w: 2 },
@@ -767,19 +780,21 @@ class MgClimateDashboard extends HTMLElement {
           if (os[k] != null) { oSum += os[k]; oN++; }
         }
         const spread = dN ? dSum / dN : NaN;
-        stats = this._stat("mdi:fire", "#f87171", fmtDur(mins), "Brenner 24 h") + this._stat("mdi:restart", "#fb923c", String(n), "Starts") +
+        const dMin = dhwRuns.reduce((a, x) => a + (x[1] - x[0]), 0) / 60, wNow = this._num(ids.w);
+        stats = this._stat("mdi:fire", "#f87171", fmtDur(mins), hasDhw ? "Heizbetrieb 24 h" : "Brenner 24 h") + this._stat("mdi:restart", "#fb923c", String(n), "Starts") +
           this._stat("mdi:timer-outline", "#60a5fa", n ? fmtDur(avg) : "–", "Ø Laufzeit") +
           this._stat("mdi:thermometer-chevron-up", "#f87171", fN ? `${de(fSum / fN, 1)}<small>°</small>` : "–", "Ø Vorlauf (brennt)") +
-          this._stat("mdi:swap-vertical", "#34d399", dN ? `${de(spread, 1)}<small>K</small>` : "–", "Spreizung (brennt)");
+          this._stat("mdi:swap-vertical", "#34d399", dN ? `${de(spread, 1)}<small>K</small>` : "–", "Spreizung (brennt)") +
+          (hasDhw ? this._stat("mdi:water-boiler", "#60a5fa", `${fmtDur(dMin)}`, `Warmwasser (${dhwRuns.length} ${dhwRuns.length === 1 ? "Lauf" : "Läufe"})`) + this._stat("mdi:water-thermometer", "#60a5fa", isNaN(wNow) ? "–" : `${de(wNow, 1)}<small>°</small>`, "Brauchwasser jetzt") : "");
         notes += this._thermeVerdict({ n, avg, fAvg: fN ? fSum / fN : NaN, fMax, spread, retHigh: rN ? hi / rN : NaN, rN, outBurn: oN ? oSum / oN : NaN,
-          outDay: mean24(os), soll: this._num(this._tid("soll")), curve: this._num(this._tid("curve")), winter: this._st(t.winter)?.state === "on" });
+          outDay: mean24(os), soll: this._num(this._tid("soll")), curve: this._num(this._tid("curve")), winter: this._st(t.winter)?.state === "on", hasDhw, dhwN: dhwRuns.length, dhwMin: dMin, wNow });
       }
       // live: Brenner läuft, aber alle bekannten Ventile sind (fast) zu
       const valves = this._rooms().map((r) => this._valve(r, this._st(r.climate))).filter((v) => !isNaN(v));
       if (on && valves.length >= 2 && valves.every((v) => v < 20)) notes += `<div class="note bad"><b>Jetzt:</b> Der Brenner läuft, obwohl alle ${valves.length} bekannten Ventile (fast) zu sind.</div>`;
       body = (stats ? `<div class="tvals">${stats}</div>` : "") + notes +
-        `<div class="chist">${this._svg({ t0, t1, lines, shade: (runs || []).map((x) => [x[0], x[1], "#f87171"]), unit: "°C" })}</div>` +
-        this._legend([{ c: "#f87171", t: "Vorlauf" }, { c: "#fdba74", t: "Rücklauf" }, { c: "#f7b733", t: "Außen" }, { c: "#f87171", t: "Brenner läuft (Hintergrund)" }]);
+        `<div class="chist">${this._svg({ t0, t1, lines, shade: [...(runs || []).map((x) => [x[0], x[1], "#f87171"]), ...dhwRuns.map((x) => [x[0], x[1], "#60a5fa"])], unit: "°C" })}</div>` +
+        this._legend([{ c: "#f87171", t: "Vorlauf" }, { c: "#fdba74", t: "Rücklauf" }, { c: "#f7b733", t: "Außen" }, { c: "#f87171", t: hasDhw ? "Heizbetrieb (Hintergrund)" : "Brenner läuft (Hintergrund)" }, ...(hasDhw ? [{ c: "#60a5fa", t: "Warmwasser (Hintergrund)" }] : [])]);
     }
     return this._sec("Zentralheizung", "mdi:gas-burner", `<div class="rt ana ${on ? "burn" : ""}">
       <div class="rtop"><span class="rico">${icon(on ? "mdi:fire" : "mdi:gas-burner")}</span>
