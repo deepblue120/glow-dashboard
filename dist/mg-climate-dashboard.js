@@ -1,0 +1,879 @@
+/*
+ * mg-climate-dashboard.js
+ * Ablage:    /config/www/glow-dashboard/mg-climate-dashboard.js
+ * Ressource: /local/glow-dashboard/mg-climate-dashboard.js?v=13  (Typ: JavaScript)
+ * YAML:      type: custom:mg-climate-dashboard
+ *
+ * Reiter „Analyse“ (inspiriert von weskona/climate-assistant, komplett eigene Umsetzung):
+ *   Zentralheizung (nur Anzeige) · Räume: kommt die Wärme an? · Geräteverlauf · Lernen & Backup · Haus-Temperaturverlauf
+ */
+
+window.customCards = window.customCards || [];
+const VERSION = "3.1.0";
+const FONT_FILE = "/local/glow-dashboard/Outfit.woff2";   // Schrift „Outfit“ (SIL OFL 1.1) liegt lokal neben den Karten
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const de = (v, d = 1) => Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d });
+const isObj = (o) => o && typeof o === "object" && !Array.isArray(o);
+const merge = (a, b) => {
+  const out = { ...a };
+  for (const k of Object.keys(b || {})) out[k] = isObj(a?.[k]) && isObj(b[k]) ? merge(a[k], b[k]) : b[k];
+  return out;
+};
+const icon = (i, cls = "") => `<ha-icon class="${cls}" icon="${esc(i)}"></ha-icon>`;
+const OFFLINE = ["unavailable", "unknown"];
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const fmtDur = (min) => { const m = Math.round(min); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`; };
+const hhmm = (t) => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+
+/* ---------- Verlaufsdaten (history/history_during_period) ---------- */
+const tsOf = (e) => { const v = e.lu ?? e.lc ?? e.last_updated ?? e.last_changed; return typeof v === "number" ? v : Date.parse(v) / 1000; };
+const attrOf = (e, k) => (e.a ?? e.attributes)?.[k];
+const numSeries = (list, attr) => (list || []).map((e) => {
+  const v = parseFloat(attr ? attrOf(e, attr) : (e.s ?? e.state));
+  return isNaN(v) ? null : [tsOf(e), v];
+}).filter(Boolean).sort((a, b) => a[0] - b[0]);
+const strSeries = (list) => (list || []).map((e) => [tsOf(e), e.s ?? e.state]).sort((a, b) => a[0] - b[0]);
+// Treppenwerte auf n+1 gleichmäßige Zeitpunkte abtasten
+const sample = (series, t0, t1, n) => {
+  const out = []; let i = 0, last = null;
+  for (let k = 0; k <= n; k++) {
+    const t = t0 + (t1 - t0) * k / n;
+    while (i < series.length && series[i][0] <= t) { last = series[i][1]; i++; }
+    out.push(last);
+  }
+  return out;
+};
+const avgBins = (arrs) => (arrs[0] || []).map((_, k) => { const v = arrs.map((a) => a[k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; });
+const toPts = (vals, t0, t1) => vals.map((v, k) => (v == null ? null : [t0 + (t1 - t0) * k / (vals.length - 1), v]));
+
+const DEFAULT = {
+  title: "Klima & Heizung",
+  fit_screen: true,
+  tilt_threshold: 1,          // Rotation > Wert = gekippt
+  burn_threshold: 30,         // Therme-Leistung > W = brennt
+  full_valve: 90,             // Ventil ab x % = „voll offen“ (Wärme-Check)
+  short_gap: 1,               // ab x K unter Soll = „zu kalt“ (Wärme-Check)
+  // Optional pro Raum: valve: "sensor.…" (Ventilstellung in %). Sonst werden die Attribute valve_position / pi_heating_demand gesucht.
+  floors: [
+    { name: "Erdgeschoss", short: "EG", icon: "mdi:home-floor-0", rooms: [
+      { name: "WZ Tür", climate: "climate.heizung_wohn_tur_thermostat", temp: "sensor.temperatur_wohnzimmer_temperature", humidity: "sensor.temperatur_wohnzimmer_humidity",
+        windows: [{ contact: "binary_sensor.tur_wohnzimmer_window", tilt: "sensor.tur_wohnzimmer_rotation" }] },
+      { name: "WZ Fenster", climate: "climate.heizung_wohn_fenster_thermostat", temp: "sensor.temperatur_wohnzimmer_temperature", humidity: "sensor.temperatur_wohnzimmer_humidity" },
+      { name: "Gäste WC", climate: "climate.heizung_gaste_wc_thermostat", temp: "sensor.temperatur_gaste_wc_temperature", humidity: "sensor.temperatur_gaste_wc_humidity",
+        windows: [{ contact: "binary_sensor.fenster_gaste_wc_window", tilt: "sensor.fenster_gaste_wc_rotation" }] },
+      { name: "Küche", climate: "climate.heizung_kuche_thermostat", temp: "sensor.kuche_temperature", humidity: "sensor.kuche_humidity",
+        windows: [{ contact: "binary_sensor.fenster_kuche_window", tilt: "sensor.fenster_kuche_rotation" }] },
+      { name: "Flur", climate: "climate.flur_heizung_thermostat", temp: "sensor.temperatur_gaste_wc_temperature", humidity: "sensor.temperatur_gaste_wc_humidity",
+        windows: [{ contact: "binary_sensor.haustur_window" }] },
+    ] },
+    { name: "Obergeschoss", short: "1.OG", icon: "mdi:home-floor-1", rooms: [
+      { name: "Bad 1.OG", climate: "climate.heizung_bad_1_og", temp: "sensor.temperatur_bad_temperatur", humidity: "sensor.temperatur_bad_luftfeuchtigkeit",
+        windows: [{ contact: "binary_sensor.fenster_bad_1_og_window", tilt: "sensor.fenster_bad_1_og_rotation" }] },
+      { name: "Büro", climate: "climate.heizung_buro_thermostat", temp: "sensor.temperatur_az_temperature", humidity: "sensor.temperatur_az_humidity",
+        windows: [{ contact: "binary_sensor.fenster_arbeitszimmer_window", tilt: "sensor.fenster_arbeitszimmer_rotation" }] },
+    ] },
+    { name: "Dachgeschoss", short: "DG", icon: "mdi:home-floor-2", rooms: [
+      { name: "Bad Kinder", climate: "climate.heizung_bad_kinder", temp: "sensor.temperatur_bad_kinder_temperatur", humidity: "sensor.temperatur_bad_kinder_luftfeuchtigkeit",
+        windows: [{ contact: "binary_sensor.fenster_bad_kinder_window", tilt: "sensor.fenster_bad_kinder_rotation" }],
+        extra: { name: "Bodenheizung", icon: "mdi:heating-coil", entity: "switch.bad_kinder_bodenheizung_switch_1", power: "sensor.bad_kinder_bodenheizung_switch_1_power", threshold: 2, color_on: "#f87171", idle_color: "#34d399" } },
+      { name: "Lena", climate: "climate.heizung_lena_thermostat", temp: "sensor.temperatur_lena_temperature", humidity: "sensor.temperatur_lena_humidity",
+        windows: [{ contact: "binary_sensor.fenster_lena_window", tilt: "sensor.fenster_lena_rotation" }] },
+      { name: "Klima Lena", climate: "climate.daikin_lena_mqtt_hvac", temp: "sensor.temperatur_lena_temperature", humidity: "sensor.temperatur_lena_humidity",
+        windows: [{ contact: "binary_sensor.fenster_lena_window", tilt: "sensor.fenster_lena_rotation" }] },
+      { name: "Tom", climate: "climate.heizung_tom_thermostat", temp: "sensor.temperatur_tom_temperatur", humidity: "sensor.temperatur_tom_luftfeuchtigkeit",
+        windows: [{ contact: "binary_sensor.fenster_tom_rechts", name: "rechts" }, { contact: "binary_sensor.fenster_tom_links", name: "links" }] },
+      { name: "Klima Tom", climate: "climate.daikin_tom_mqtt_hvac", temp: "sensor.temperatur_tom_temperatur", humidity: "sensor.temperatur_tom_luftfeuchtigkeit",
+        windows: [{ contact: "binary_sensor.fenster_tom_rechts", name: "rechts" }, { contact: "binary_sensor.fenster_tom_links", name: "links" }] },
+    ] },
+    { name: "Keller", short: "Keller", icon: "mdi:home-floor-negative-1", rooms: [
+      { name: "Treppenhaus", climate: "climate.shellytrv_b4e3f9d9cf3f", temp: "sensor.temperatur_vorratsraum_temperatur", humidity: "sensor.temperatur_vorratsraum_luftfeuchtigkeit",
+        windows: [{ contact: "binary_sensor.fenster_keller_window", tilt: "sensor.fenster_keller_rotation" }] },
+      { name: "Luftentfeuchter", type: "dehumidifier", power: "sensor.luftentfeuchter_keller_power", threshold: 3,
+        temp: "sensor.ht_keller_temperatur_keller", humidity: "sensor.ht_keller_luftfeuchtigkeit_keller",
+        windows: [{ contact: "binary_sensor.fenster_keller_window" }] },
+    ] },
+  ],
+  therme: {
+    name: "Therme",
+    power: "sensor.brennwerttherme_switch_0_power",
+    mode: "select.gasverbrauch_modus_therme",
+    winter: "input_boolean.therme_wintermodus",
+    // key: flow / ret / outdoor werden für die Analyse (Verlauf, Spreizung) verwendet
+    values: [
+      { name: "Vorlauf",     key: "flow",    entity: "sensor.temperatur_heizung_vorlauf_temperature",  icon: "mdi:thermometer-chevron-up",   color: "#f87171" },
+      { name: "Rücklauf",    key: "ret",     entity: "sensor.temperatur_heizung_nachlauf_temperature", icon: "mdi:thermometer-chevron-down", color: "#fdba74" },
+      { name: "Wasser",      entity: "sensor.shellyplus1pm_d48afc779fe0_temperature",  icon: "mdi:water-thermometer",        color: "#60a5fa" },
+      { name: "Garten",      key: "outdoor", entity: "sensor.temperatursensor_garten_temperature",     icon: "mdi:sun-thermometer",          color: "#f7b733" },
+      { name: "Sollvorlauf", entity: "input_number.therme_einstellung_vorlauf",        icon: "mdi:thermometer-check",        color: "#34d399" },
+      { name: "Heizkurve",   entity: "input_number.therme_einstellung_kurve",          icon: "mdi:chart-bell-curve-cumulative", color: "#34d399", unit: "" },
+      { name: "Fühler",      entity: "sensor.temperatur_fuhler_therme_temperatur",     icon: "mdi:thermometer-lines",        color: "#34d399" },
+    ],
+  },
+};
+
+const KIND = {
+  heat: { t: "Heizt",           c: "#f87171" },
+  cool: { t: "Kühlt",           c: "#38bdf8" },
+  dry:  { t: "Entfeuchtet",     c: "#a78bfa" },
+  fan:  { t: "Lüftet",          c: "#94a3b8" },
+  idle: { t: "Bereit",          c: "#fb923c" },
+  off:  { t: "Aus",             c: "#8b91a1" },
+  na:   { t: "Nicht verfügbar", c: "#f87171" },
+};
+
+const STYLE = `
+:host{
+  --bg:#0b0d12; --line:rgba(255,255,255,.065); --tile:rgba(255,255,255,.032); --tileb:rgba(255,255,255,.07);
+  --text:#f3f5f9; --muted:#8b91a1; --dim:#5d6373;
+  --gold:#f7b733; --cyan:#38bdf8; --green:#34d399; --violet:#a78bfa; --orange:#fb923c; --red:#f87171; --blue:#60a5fa;
+  display:block; container-type:inline-size;
+  font-family:'Outfit','Plus Jakarta Sans','Segoe UI',system-ui,sans-serif; color:var(--text);
+  -webkit-font-smoothing:antialiased;
+}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left;touch-action:manipulation}
+button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+ha-icon{--mdc-icon-size:22px;display:inline-flex}
+.wrap{background:var(--bg);padding:18px 22px 24px;min-height:100%;position:relative}
+.wrap.fit{height:var(--fit-h);min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-top:12px;padding-bottom:14px}
+.wrap.fit .body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.15) transparent;padding-right:4px;margin-right:-6px}
+.wrap.fit .head{flex:none}
+
+.head{display:flex;align-items:center;gap:14px;margin:0 2px 16px;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:18px;padding:4px;flex-wrap:wrap}
+.tab{position:relative;height:40px;padding:0 16px 0 13px;border-radius:14px;display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;color:var(--muted);white-space:nowrap}
+.tab ha-icon{--mdc-icon-size:18px}
+.tab:hover{color:var(--text)}
+.tab.sel{background:rgba(255,255,255,.08);color:var(--text)}
+.tab.sel ha-icon{color:var(--gold)}
+.tdot{position:absolute;top:8px;right:7px;width:6px;height:6px;border-radius:50%;background:var(--red);box-shadow:0 0 8px var(--red)}
+.sum{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.sumchip{display:inline-flex;align-items:center;gap:7px;padding:6px 13px;border-radius:14px;background:color-mix(in srgb,var(--c) 10%,transparent);border:1px solid color-mix(in srgb,var(--c) 25%,transparent);font-size:14px;font-weight:600;color:var(--c)}
+.sumchip ha-icon{--mdc-icon-size:16px}
+
+.floor,.thermerow{margin-bottom:22px}
+.fl{display:flex;align-items:center;gap:10px;margin:0 4px 12px;font-size:14px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.fl ha-icon{--mdc-icon-size:18px;color:var(--dim)}
+.fl::after{content:"";flex:1;height:1px;background:var(--line);margin-left:6px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:16px}
+
+/* Kachel */
+.rt{container-type:inline-size;border-radius:26px;background:linear-gradient(180deg,#161920,#12151b);border:1px solid var(--line);padding:16px;display:flex;flex-direction:column;gap:12px;cursor:pointer;min-width:0;transition:border-color .25s,box-shadow .25s}
+.rt:hover{border-color:rgba(255,255,255,.12)}
+.rt.heat,.rt.cool,.rt.dry{background:linear-gradient(160deg,color-mix(in srgb,var(--a) 20%,transparent),color-mix(in srgb,var(--a) 4%,#12151b)),#12151b;border-color:color-mix(in srgb,var(--a) 60%,transparent);box-shadow:0 0 22px color-mix(in srgb,var(--a) 12%,transparent)}
+.rt.idle{border-color:color-mix(in srgb,var(--a) 30%,transparent)}
+.rt.na{border-style:dashed;border-color:rgba(248,113,113,.35)}
+.rt.warnb{border-color:var(--red);box-shadow:0 0 24px rgba(248,113,113,.2)}
+.rtop{display:flex;align-items:center;gap:14px;min-width:0}
+.rico{width:52px;height:52px;border-radius:17px;background:rgba(255,255,255,.05);display:grid;place-items:center;color:var(--dim);flex:none}
+.rico ha-icon{--mdc-icon-size:28px}
+.rt.heat .rico,.rt.cool .rico,.rt.dry .rico{background:var(--a);color:#0f1116;box-shadow:0 0 18px color-mix(in srgb,var(--a) 55%,transparent)}
+.rt.idle .rico{color:var(--a);background:color-mix(in srgb,var(--a) 12%,transparent)}
+.rtx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.rname{font-size:18px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rsub{font-size:13.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.rt.heat .rsub,.rt.cool .rsub,.rt.dry .rsub{color:var(--a);font-weight:600}
+.rsub.warn{color:var(--red)!important;font-weight:700}
+.tgt{display:flex;align-items:center;gap:2px;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:14px;padding:3px;flex:none}
+.tb{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-size:20px;font-weight:500;color:var(--muted);text-align:center}
+.tb:hover{background:rgba(255,255,255,.07);color:var(--text)}
+.tv{min-width:50px;text-align:center;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:12px;background:rgba(255,255,255,.045);font-size:13.5px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.chip ha-icon{--mdc-icon-size:16px;color:var(--cc)}
+.chip.w{color:var(--cc);background:color-mix(in srgb,var(--cc) 11%,transparent)}
+.chip .wn{color:var(--muted);font-weight:500}
+.rx{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:14px;background:rgba(255,255,255,.035);border:1px solid var(--line);font-size:14px;font-weight:600;color:var(--muted)}
+.rx ha-icon{--mdc-icon-size:18px}
+.rx b{margin-left:auto;color:var(--text);font-variant-numeric:tabular-nums}
+.rx.on{--rc:var(--orange);color:var(--rc);border-color:color-mix(in srgb,var(--rc) 35%,transparent);background:color-mix(in srgb,var(--rc) 9%,transparent)}
+
+/* Therme */
+.rt.therme{grid-column:1 / -1;cursor:default}
+.rt.therme.burn{background:radial-gradient(110% 60% at 50% 0%,rgba(248,113,113,.16),transparent 60%),linear-gradient(180deg,#171a20,#12151b);border-color:rgba(248,113,113,.5)}
+.rt.therme.burn .rico{background:var(--red);color:#0f1116;box-shadow:0 0 18px rgba(248,113,113,.55)}
+.rt.therme.burn .rsub{color:var(--red);font-weight:600}
+.mode{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:16px;font-size:15px;font-weight:600;color:var(--cc);background:color-mix(in srgb,var(--cc) 10%,transparent);border:1px solid color-mix(in srgb,var(--cc) 28%,transparent);flex:none}
+.mode ha-icon{--mdc-icon-size:18px}
+.tvals{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.tval{display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 4px;border-radius:16px;background:var(--tile);border:1px solid var(--tileb);min-width:0;text-align:center}
+.tval ha-icon{--mdc-icon-size:20px;color:var(--cc)}
+.tval b{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.tval b small{font-size:11px;color:var(--muted);font-weight:500;margin-left:1px}
+.tval span{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+
+/* Analyse */
+.rt.ana{grid-column:1 / -1;cursor:default}
+.rt.ana:hover{border-color:var(--line)}
+.cwrap{display:flex;flex-direction:column;gap:8px}
+.crow{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:14px;background:var(--tile);border:1px solid var(--tileb);width:100%}
+.crow:hover{border-color:rgba(255,255,255,.14)}
+.crow .dot{width:10px;height:10px;border-radius:50%;background:var(--cc);box-shadow:0 0 8px var(--cc);flex:none}
+.crow .cn{font-weight:600;font-size:15.5px;min-width:110px}
+.crow .cs{font-size:13.5px;color:var(--cc);font-weight:600;flex:1;min-width:0}
+.crow .cm{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+.crow ha-icon{--mdc-icon-size:18px;color:var(--dim)}
+.chist{padding:8px 6px 4px;border-radius:14px;background:rgba(255,255,255,.02);border:1px solid var(--line)}
+svg.chart{width:100%;height:auto;display:block}
+svg.chart .ax{fill:var(--dim);font-size:10px;font-family:inherit}
+svg.chart .gl{stroke:var(--line);stroke-width:1}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin:4px 6px 2px}
+.legend i{display:inline-block;width:12px;height:3px;border-radius:2px;background:var(--cc);margin-right:6px;vertical-align:middle}
+.empty{padding:18px;text-align:center;color:var(--muted);font-size:13.5px}
+.note{font-size:14px;color:var(--muted);line-height:1.5;padding:2px 4px}
+.note b{color:var(--text);font-weight:600}
+.note.warnn{color:var(--orange)}
+.note.bad{color:var(--red)}
+.note.good{color:var(--green)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:14px;font-size:14px;font-weight:600;background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--text)}
+.btn:hover{background:rgba(255,255,255,.09)}
+.btn ha-icon{--mdc-icon-size:18px}
+
+@container (max-width:720px){
+  .wrap{padding:12px}
+  .rgrid{grid-template-columns:1fr;gap:12px}
+  .sum{margin-left:0}
+  .tabs{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .tab{padding:0 12px 0 10px}
+  .crow{flex-wrap:wrap;row-gap:4px}
+  .crow .cm{text-align:left;flex-basis:100%}
+}
+`;
+
+class MgClimateDashboard extends HTMLElement {
+  static getStubConfig() { return {}; }
+  getCardSize() { return 12; }
+
+  constructor() {
+    super();
+    this._hc = new Map();      // Verlaufs-Cache
+    this._hrev = 0;            // zählt eintreffende Verlaufsdaten (für die Render-Signatur)
+    this._open = new Set();    // aufgeklappte Räume (Geräteverlauf)
+    this._learn = {};          // gelernte Nachheizdauern je Raum (Minuten)
+    this._lrev = 0;
+    this._ep = {};             // laufende Aufheiz-Episoden
+    this._pg = {};             // letzte Abweichung je Raum
+  }
+
+  setConfig(config) {
+    const c = merge(DEFAULT, config || {});
+    if (config?.floors) c.floors = config.floors;
+    this._config = c;
+    this._pending = {};
+    this._sig = null;
+    if (this._floor == null) this._floor = "all";   // immer „Alle“
+    if (this._hass) this._render(true);
+  }
+
+  set hass(h) {
+    this._hass = h;
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: "open" });
+      this.shadowRoot.addEventListener("click", (e) => this._click(e));
+      // @font-face wirkt nicht im Shadow DOM, deshalb einmalig in den Seitenkopf. Ist „Outfit“ von einer anderen Karte schon eingebunden, entfällt das.
+      const font = this._config?.font_url || FONT_FILE;
+      if (font && !["mg-car-font", "mg-tablet-font", "glow-energy-font", "mg-rooms-font", "mg-climate-font"].some((id) => document.getElementById(id))) {
+        const f = document.createElement("style"); f.id = "mg-climate-font";
+        f.textContent = `@font-face{font-family:"Outfit";font-style:normal;font-display:swap;font-weight:100 900;src:url("${font}") format("woff2")}`;
+        document.head.appendChild(f);
+      }
+    }
+    this._loadLearn();
+    this._track();
+    this._render();
+  }
+
+  connectedCallback() {
+    if (!this._onResize) {
+      this._onResize = () => { cancelAnimationFrame(this._fitRaf); this._fitRaf = requestAnimationFrame(() => this._fit()); };
+      this._lastW = 0;
+      this._ro = new ResizeObserver(() => {
+        const w = Math.round(this.clientWidth);
+        if (w === this._lastW) return;      // Höhenänderungen ignorieren, sonst entsteht eine Schleife
+        this._lastW = w; this._onResize();
+        if (this._floor === "ana") this._render(true);   // Diagrammbreite an die Karte anpassen
+      });
+    }
+    window.addEventListener("resize", this._onResize);
+    this._ro.observe(this);
+    this._onResize();
+    // erneutes Aufrufen oder Seitenwechsel: wieder Reiter „Alle“ (auch wenn die Ansicht im Hintergrund stehen bleibt)
+    if (!this._onNav) this._onNav = () => { if (this._floor !== "all") { this._floor = "all"; this._resetScroll = true; this._render(true); } };
+    window.addEventListener("location-changed", this._onNav);
+    window.addEventListener("popstate", this._onNav);
+    if (this._floor !== "all") { this._floor = "all"; this._resetScroll = true; }
+    this._sig = null;
+    if (this._hass) this._render(true);
+  }
+  disconnectedCallback() {
+    if (this._onResize) { window.removeEventListener("resize", this._onResize); this._ro.disconnect(); }
+    window.removeEventListener("location-changed", this._onNav);
+    window.removeEventListener("popstate", this._onNav);
+    clearTimeout(this._rT); this._rT = null;
+  }
+
+  _scrollParent() {
+    let n = this;
+    while (n) {
+      n = n.assignedSlot || n.parentNode || n.host;
+      if (n && n.nodeType === 1) { const o = getComputedStyle(n).overflowY; if (o === "auto" || o === "scroll") return n; }
+    }
+    return null;
+  }
+
+  _fit() {
+    const wrap = this.shadowRoot?.querySelector(".wrap");
+    if (!wrap) return;
+    const on = this._config?.fit_screen !== false && this.clientWidth > 1180;
+    if (!on) { wrap.classList.remove("fit"); return; }
+    const sp = this._scrollParent();
+    // Position unabhängig vom aktuellen Scrollstand: Abstand zum Anfang des Scroll-Inhalts
+    const top = this.getBoundingClientRect().top + (sp ? sp.scrollTop : window.scrollY);
+    const h = Math.max(560, Math.floor(window.innerHeight - top));
+    if (Math.abs(h - (this._fitH || 0)) < 2) { wrap.classList.add("fit"); return; }   // nur bei echter Änderung
+    this._fitH = h;
+    wrap.style.setProperty("--fit-h", h + "px");
+    wrap.classList.add("fit");
+  }
+
+  _st(id) { return id ? this._hass?.states[id] : undefined; }
+  _num(id) { const s = this._st(id); return s ? parseFloat(s.state) : NaN; }
+  _tid(key) { return (this._config.therme?.values || []).find((v) => v.key === key)?.entity; }
+
+  _ids() {
+    const c = this._config, ids = [];
+    for (const f of c.floors) for (const r of f.rooms) {
+      ids.push(r.climate, r.power, r.temp, r.humidity, r.valve, r.extra?.entity, r.extra?.power);
+      for (const w of r.windows || []) ids.push(w.contact, w.tilt);
+    }
+    const t = c.therme; if (t) ids.push(t.power, t.mode, t.winter, ...(t.values || []).map((v) => v.entity));
+    return ids.filter(Boolean);
+  }
+
+  /* ---------- Verlaufsdaten ---------- */
+  async _hget(ids, hours, full) {
+    const end = new Date(), start = new Date(end.getTime() - hours * 3600e3);
+    return this._hass.callWS({
+      type: "history/history_during_period",
+      start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids,
+      include_start_time_state: true, significant_changes_only: false, minimal_response: !full, no_attributes: !full,
+    });
+  }
+
+  // liefert gecachte Daten (oder null, solange sie laden) und stößt bei Bedarf einen Abruf an (Cache 5 min)
+  _hist(key, ids, hours, full = false) {
+    ids = [...new Set(ids.filter(Boolean))].filter((id) => this._st(id));
+    if (!ids.length) return {};
+    const c = this._hc.get(key);
+    if (c && (c.busy || Date.now() - c.t < 300000)) return c.data;
+    this._hc.set(key, { t: c?.t ?? 0, data: c?.data ?? null, busy: true });
+    const done = (data) => { this._hc.set(key, { t: Date.now(), data, busy: false }); this._hrev++; this._render(true); };
+    this._hget(ids, hours, full).then((d) => done(d || {})).catch(() => done({}));
+    return c?.data ?? null;
+  }
+
+  /* ---------- Lernen (Nachheizdauer) ---------- */
+  async _loadLearn() {
+    if (this._learnTried || !this._hass) return;
+    this._learnTried = true;
+    try {
+      const r = await this._hass.callWS({ type: "frontend/get_user_data", key: "mg_climate_learn" });
+      this._mergeLearn(r?.value, false);
+    } catch (e) { /* kein Nutzerspeicher: Lernen läuft nur lokal */ }
+  }
+  _mergeLearn(v, replace) {
+    if (!isObj(v)) return 0;
+    let n = 0;
+    const clean = {};
+    for (const k of Object.keys(v)) if (Array.isArray(v[k])) {
+      const a = v[k].filter((x) => typeof x === "number" && x > 0 && x <= 480);
+      if (a.length) { clean[k] = a; n += a.length; }
+    }
+    if (replace) this._learn = {};
+    for (const k of Object.keys(clean)) this._learn[k] = replace ? clean[k].slice(-20) : [...clean[k], ...(this._learn[k] || [])].slice(-20);
+    this._lrev++; this._render(true);
+    return n;
+  }
+  _saveLearn() {
+    clearTimeout(this._lT);
+    this._lT = setTimeout(() => { this._hass?.callWS({ type: "frontend/set_user_data", key: "mg_climate_learn", value: this._learn }).catch(() => {}); }, 15000);
+  }
+
+  // Aufheiz-Episode: Raum fällt auf ≥ 1 K unter Soll → wieder bis 0,3 K an Soll. Nur beobachtete Episoden zählen.
+  _track() {
+    if (!this._config || !this._hass) return;
+    const now = Date.now(), gapMin = this._config.short_gap;
+    for (const f of this._config.floors) for (const r of f.rooms) {
+      if (!r.climate || r.type) continue;
+      const x = this._check(r), e = this._ep[r.name];
+      if (!x || x.k === "paused") { delete this._ep[r.name]; delete this._pg[r.name]; continue; }
+      const prev = this._pg[r.name]; this._pg[r.name] = x.gap;
+      if (!e) { if (prev != null && prev < gapMin && x.gap >= gapMin) this._ep[r.name] = { t: now, tgt: x.tgt }; continue; }
+      if (Math.abs(x.tgt - e.tgt) > 0.5) { delete this._ep[r.name]; continue; }
+      if (x.gap <= 0.3) {
+        const m = (now - e.t) / 60000; delete this._ep[r.name];
+        if (m >= 5 && m <= 480) { (this._learn[r.name] ||= []).push(Math.round(m)); this._learn[r.name] = this._learn[r.name].slice(-20); this._lrev++; this._saveLearn(); }
+      }
+    }
+  }
+
+  /* ---------- Bausteine ---------- */
+  _window(w) {
+    const s = this._st(w.contact), tilt = this._num(w.tilt);
+    if (!s || OFFLINE.includes(s.state)) return { k: "na", t: "?", c: "#8b91a1", i: "mdi:window-closed-variant" };
+    if (!isNaN(tilt) && tilt > this._config.tilt_threshold) return { k: "tilt", t: "gekippt", c: "#eab308", i: "mdi:window-open-variant" };
+    if (s.state === "on") return { k: "open", t: "offen", c: "#f87171", i: "mdi:window-open-variant" };
+    return { k: "zu", t: "zu", c: "#34d399", i: "mdi:window-closed-variant" };
+  }
+
+  _winChips(list) {
+    return (list || []).map((w) => {
+      const x = this._window(w);
+      return `<button class="chip w" style="--cc:${x.c}" data-act="more" data-entity="${esc(w.contact)}">${icon(x.i)}${w.name ? `<span class="wn">${esc(w.name)}</span>` : ""}${x.t}</button>`;
+    }).join("");
+  }
+
+  _valChip(id, ic, color, unit, dec = 1) {
+    if (!id || !this._st(id)) return "";
+    const v = this._num(id);
+    return `<button class="chip" style="--cc:${color}" data-act="more" data-entity="${esc(id)}">${icon(ic)}${isNaN(v) ? "–" : de(v, dec)}${unit}</button>`;
+  }
+
+  _kind(c) {
+    if (!c || OFFLINE.includes(c.state)) return "na";
+    const a = c.attributes, act = a.hvac_action, m = act || c.state;
+    // Ohne hvac_action ist c.state nur der Modus. Dann Ist/Soll vergleichen (0,3 K Hysterese).
+    const cur = Number(a.current_temperature), tgt = Number(a.temperature);
+    const known = !act && a.current_temperature != null && a.temperature != null && !isNaN(cur) && !isNaN(tgt);
+    if (["heating", "preheating", "heat"].includes(m)) return known && cur >= tgt - 0.3 ? "idle" : "heat";
+    if (["cooling", "cool"].includes(m)) return known && cur <= tgt + 0.3 ? "idle" : "cool";
+    if (["drying", "dry"].includes(m)) return "dry";
+    if (["fan", "fan_only"].includes(m)) return "fan";
+    if (m === "off" || c.state === "off") return "off";
+    return "idle";
+  }
+
+  _tile(r) {
+    const chips = `<div class="chips">
+        ${this._valChip(r.temp, "mdi:thermometer", "#fb923c", " °C")}
+        ${this._valChip(r.humidity, "mdi:water-percent", "#60a5fa", " %", 0)}
+        ${this._winChips(r.windows)}</div>`;
+
+    if (r.type === "dehumidifier") {
+      const p = this._num(r.power), on = !isNaN(p) && p > (r.threshold ?? 3);
+      return `<div class="rt ${on ? "dry" : "off"}" style="--a:${on ? "#a78bfa" : "#8b91a1"}" data-act="more" data-entity="${esc(r.power)}">
+        <div class="rtop"><span class="rico">${icon("mdi:air-humidifier")}</span>
+          <span class="rtx"><span class="rname">${esc(r.name)}</span><span class="rsub">${on ? "Läuft" : "Aus"} · ${isNaN(p) ? "–" : de(p, 1) + " W"}</span></span></div>
+        ${chips}</div>`;
+    }
+
+    const c = this._st(r.climate), kind = this._kind(c), K = KIND[kind];
+    const isAC = r.ac ?? (c?.attributes?.hvac_modes || []).includes("cool");
+    const ic = kind === "cool" ? "mdi:snowflake" : kind === "dry" ? "mdi:water-percent" : isAC ? "mdi:air-conditioner" : kind === "off" || kind === "na" ? "mdi:radiator-off" : "mdi:radiator";
+    const cur = c?.attributes?.current_temperature;
+    const wins = (r.windows || []).map((w) => this._window(w));
+    const warn = wins.some((w) => w.k === "open" || w.k === "tilt") && (kind === "heat" || kind === "cool");
+    let sub = K.t + (cur != null && kind !== "na" ? ` · ${de(cur, 1)} °C` : "");
+    if (warn) sub = `${K.t} · Fenster ${wins.some((w) => w.k === "open") ? "offen" : "gekippt"}!`;
+
+    const pend = this._pending[r.climate];
+    const target = pend ? pend.value : c?.attributes?.temperature;
+    const tgt = target != null && kind !== "na" ? `<div class="tgt">
+        <button class="tb" data-act="tset" data-entity="${esc(r.climate)}" data-d="-1" aria-label="kälter">−</button>
+        <span class="tv">${de(target, 1)}</span>
+        <button class="tb" data-act="tset" data-entity="${esc(r.climate)}" data-d="1" aria-label="wärmer">+</button></div>` : "";
+
+    let extra = "";
+    if (r.extra) {
+      const x = r.extra, p = this._num(x.power), hot = !isNaN(p) && p > (x.threshold ?? 1);
+      // idle_color: Schalter an, Leistung unter der Schwelle = „an, heizt nicht“; 0 W bleibt grau
+      const idle = !hot && !isNaN(p) && !!x.idle_color && p >= (x.idle_min ?? 0.1), on = hot || idle, rc = hot ? x.color_on : idle ? x.idle_color : "";
+      extra = `<button class="rx ${on ? "on" : ""}" ${on && rc ? `style="--rc:${esc(rc)}"` : ""} data-act="more" data-entity="${esc(r.extra.entity)}">${icon(r.extra.icon || "mdi:power")}<span>${esc(r.extra.name)}</span>
+        <b>${isNaN(p) ? "–" : (idle && p < 10 ? de(p, 1) : Math.round(p)) + " W"}</b></button>`;
+    }
+    return `<div class="rt ${kind} ${warn ? "warnb" : ""}" style="--a:${K.c}" data-act="more" data-entity="${esc(r.climate)}">
+      <div class="rtop"><span class="rico">${icon(ic)}</span>
+        <span class="rtx"><span class="rname">${esc(r.name)}</span><span class="rsub ${warn ? "warn" : ""}">${esc(sub)}</span></span>${tgt}</div>
+      ${extra}${chips}</div>`;
+  }
+
+  _therme() {
+    const t = this._config.therme; if (!t) return "";
+    const p = this._num(t.power), on = !isNaN(p) && p > this._config.burn_threshold;
+    const winter = this._st(t.winter)?.state === "on", mode = this._st(t.mode);
+    const modeChip = mode ? `<button class="mode" style="--cc:${winter ? "#f87171" : "#8b91a1"}" data-act="more" data-entity="${esc(t.mode)}">${icon(winter ? "mdi:snowflake-thermometer" : "mdi:weather-sunny")}${esc(mode.state)}</button>` : "";
+    const vals = (t.values || []).map((v) => {
+      const s = this._st(v.entity), n = this._num(v.entity);
+      const unit = v.unit ?? (s?.attributes?.unit_of_measurement || "°C");
+      return `<button class="tval" style="--cc:${v.color || "var(--muted)"}" data-act="more" data-entity="${esc(v.entity)}">
+        ${icon(v.icon || "mdi:thermometer")}<b>${isNaN(n) ? "–" : de(n, 1)}<small>${esc(unit === "°C" ? "°" : unit)}</small></b><span>${esc(v.name)}</span></button>`;
+    }).join("");
+    return `<div class="rt therme ${on ? "burn" : ""}">
+      <div class="rtop" data-act="more" data-entity="${esc(t.power)}" style="cursor:pointer"><span class="rico">${icon(on ? "mdi:fire" : "mdi:gas-burner")}</span>
+        <span class="rtx"><span class="rname">${esc(t.name)} · ${on ? "Brennt" : "Standby"}</span><span class="rsub">${isNaN(p) ? "–" : Math.round(p) + " W"}${winter ? " · Wintermodus" : ""}</span></span>${modeChip}</div>
+      <div class="tvals">${vals}</div></div>`;
+  }
+
+  _summary(floors) {
+    let heat = 0, cool = 0, open = 0, tilt = 0, tsum = 0, tn = 0; const seenW = new Set(), seenT = new Set();
+    for (const f of floors) for (const r of f.rooms) {
+      if (r.climate) { const k = this._kind(this._st(r.climate)); if (k === "heat") heat++; if (k === "cool") cool++; }
+      for (const w of r.windows || []) { if (seenW.has(w.contact)) continue; seenW.add(w.contact); const x = this._window(w); if (x.k === "open") open++; if (x.k === "tilt") tilt++; }
+      if (r.temp && r.climate && !seenT.has(r.temp)) { seenT.add(r.temp); const v = this._num(r.temp); if (!isNaN(v)) { tsum += v; tn++; } }
+    }
+    const chip = (c, i, t) => `<span class="sumchip" style="--c:${c}">${icon(i)}${t}</span>`;
+    return [
+      heat ? chip("#f87171", "mdi:radiator", `${heat} ${heat === 1 ? "heizt" : "heizen"}`) : "",
+      cool ? chip("#38bdf8", "mdi:snowflake", `${cool} ${cool === 1 ? "kühlt" : "kühlen"}`) : "",
+      !heat && !cool ? chip("#8b91a1", "mdi:power-off", "Alles aus") : "",
+      open ? chip("#f87171", "mdi:window-open-variant", `${open} offen`) : "",
+      tilt ? chip("#eab308", "mdi:window-open-variant", `${tilt} gekippt`) : "",
+      !open && !tilt ? chip("#34d399", "mdi:window-closed-variant", "Fenster zu") : "",
+      tn ? chip("#fb923c", "mdi:home-thermometer", `Ø ${de(tsum / tn, 1)} °C`) : "",
+    ].join("");
+  }
+
+  /* ---------- Analyse: Wärme-Check ---------- */
+  _valve(r, c) {
+    let v = this._num(r.valve);
+    if (isNaN(v)) for (const k of ["valve_position", "pi_heating_demand", "position", "valve"]) {
+      const a = parseFloat(c?.attributes?.[k]);
+      if (!isNaN(a)) { v = a; break; }
+    }
+    return v;
+  }
+
+  // Zustand eines Heizungsraums: ok / warm (heizt auf) / short (Ventil voll offen, Raum trotzdem zu kalt) / paused (Fenster)
+  _check(r) {
+    if (!r.climate || r.type) return null;
+    const c = this._st(r.climate);
+    if (!c || OFFLINE.includes(c.state) || c.state === "off") return null;
+    const a = c.attributes;
+    if (r.ac ?? (a.hvac_modes || []).includes("cool")) return null;
+    const cur = Number(a.current_temperature), tgt = Number(a.temperature);
+    if (a.current_temperature == null || a.temperature == null || isNaN(cur) || isNaN(tgt)) return null;
+    const cfg = this._config, v = this._valve(r, c), gap = tgt - cur;
+    const win = (r.windows || []).some((w) => ["open", "tilt"].includes(this._window(w).k));
+    let k, t, col;
+    if (win) { k = "paused"; t = "Fenster offen – pausiert"; col = "#60a5fa"; }
+    else if (gap >= cfg.short_gap && v >= cfg.full_valve) { k = "short"; t = "Wärme kommt nicht an"; col = "#f87171"; }
+    else if (gap >= cfg.short_gap) { k = "warm"; t = !isNaN(v) ? `Heizt auf · Ventil ${Math.round(v)} %` : "Unter Soll"; col = "#fb923c"; }
+    else { k = "ok"; t = "Soll erreicht"; col = "#34d399"; }
+    return { r, k, t, col, cur, tgt, gap, v };
+  }
+
+  _diagnose(rows) {
+    const demand = rows.filter((x) => x.k === "short" || x.k === "warm"), short = rows.filter((x) => x.k === "short");
+    const house = demand.length >= 3 && short.length >= Math.max(3, Math.ceil(0.6 * demand.length));
+    if (house) return { kind: "house", cls: "bad", t: `<b>Anlage:</b> Bei ${short.length} von ${demand.length} Räumen mit Wärmebedarf sind die Ventile voll offen und es wird trotzdem nicht warm. Das spricht eher für die Anlage (Vorlauftemperatur/Heizkurve, Pumpe, Hydraulik) als für einzelne Heizkörper.` };
+    if (short.length) return { kind: "single", cls: "warnn", t: `<b>Einzelne Räume:</b> ${short.map((x) => esc(x.r.name)).join(", ")} – Ventil voll offen, Raum aber ≥ ${de(this._config.short_gap, 0)} K zu kalt. Heizkörper entlüften, Ventil/Thermostat prüfen oder Heizkörper zu klein.` };
+    if (!demand.length) return { kind: "none", cls: "good", t: "Aktuell fordert kein Raum zusätzliche Wärme an." };
+    return { kind: "none", cls: "good", t: `<b>Alles in Ordnung:</b> ${demand.length} ${demand.length === 1 ? "Raum heizt" : "Räume heizen"} auf, überall öffnet das Ventil noch weiter oder die Wärme kommt an.` };
+  }
+
+  _alert() {
+    const rows = this._rooms().map((r) => this._check(r)).filter(Boolean);
+    return rows.some((x) => x.k === "short");
+  }
+
+  _rooms() { const out = []; for (const f of this._config.floors) for (const r of f.rooms) if (r.climate && !r.type) out.push(r); return out; }
+
+  /* ---------- Analyse: Diagramme ---------- */
+  _svg(o) {
+    const W = Math.max(360, Math.min(1100, (this.clientWidth || 700) - 90)), H = o.h || 190, L = 40, R = 10, T = 8, B = 20, pw = W - L - R, ph = H - T - B;
+    let lo = o.min, hi = o.max, any = false, dl = Infinity, dh = -Infinity;
+    for (const l of o.lines) for (const p of l.pts) if (p) { any = true; dl = Math.min(dl, p[1]); dh = Math.max(dh, p[1]); }
+    if (!any) return `<div class="empty">Keine Verlaufsdaten</div>`;
+    if (lo == null || hi == null) { const pad = Math.max(0.5, (dh - dl) * 0.12); if (lo == null) lo = dl - pad; if (hi == null) hi = dh + pad; }
+    if (hi - lo < 1e-6) hi = lo + 1;
+    const x = (t) => L + (t - o.t0) / (o.t1 - o.t0) * pw, y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
+    const runs = (pts) => { const out = []; let cur = []; for (const p of pts) { if (!p) { if (cur.length) out.push(cur); cur = []; } else cur.push(p); } if (cur.length) out.push(cur); return out; };
+    const path = (pts) => runs(pts).map((r) => r.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("")).join("");
+    const area = (pts) => runs(pts).map((r) => `M${x(r[0][0]).toFixed(1)} ${y(lo).toFixed(1)}` + r.map((p) => `L${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join("") + `L${x(r[r.length - 1][0]).toFixed(1)} ${y(lo).toFixed(1)}Z`).join("");
+    let g = "";
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + (hi - lo) * i / 4, yy = y(v).toFixed(1);
+      g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 6}" y="${(+yy + 3).toFixed(1)}" text-anchor="end">${de(v, o.dec ?? 1)}</text>`;
+    }
+    for (let i = 0; i <= 4; i++) {
+      const t = o.t0 + (o.t1 - o.t0) * i / 4;
+      g += `<text class="ax" x="${x(t).toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? "start" : i === 4 ? "end" : "middle"}">${hhmm(t)}</text>`;
+    }
+    const shade = (o.shade || []).map(([a, b, c]) => `<rect x="${x(a).toFixed(1)}" y="${T}" width="${Math.max(1, x(b) - x(a)).toFixed(1)}" height="${ph}" fill="${c}" opacity=".16"/>`).join("");
+    const ls = o.lines.map((l) => (l.fill ? `<path d="${area(l.pts)}" fill="${l.color}" opacity=".18"/>` : "") +
+      `<path d="${path(l.pts)}" fill="none" stroke="${l.color}" stroke-width="${l.w || 2}" ${l.dash ? `stroke-dasharray="${l.dash}"` : ""} stroke-linejoin="round" stroke-linecap="round"/>`).join("");
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}${shade}${ls}</svg>`;
+  }
+
+  _legend(items) { return `<div class="legend">${items.map((i) => `<span style="--cc:${i.c}"><i></i>${esc(i.t)}</span>`).join("")}</div>`; }
+  _stat(ic, color, val, label) { return `<div class="tval" style="--cc:${color}">${icon(ic)}<b>${val}</b><span>${esc(label)}</span></div>`; }
+  _sec(title, ic, inner) { return `<section class="floor"><div class="fl">${icon(ic)}<span>${esc(title)}</span></div><div class="rgrid">${inner}</div></section>`; }
+
+  // Brennerläufe aus der Leistungskurve (Lücken < 60 s werden zusammengefasst)
+  _burnRuns(list, thr, t0, t1) {
+    const s = numSeries(list); if (!s.length) return null;
+    const iv = [];
+    for (let i = 0; i < s.length; i++) if (s[i][1] > thr) {
+      const a = Math.max(s[i][0], t0), b = Math.min(i + 1 < s.length ? s[i + 1][0] : t1, t1);
+      if (b > a) iv.push([a, b]);
+    }
+    const m = [];
+    for (const x of iv) { const l = m[m.length - 1]; if (l && x[0] - l[1] < 60) l[1] = Math.max(l[1], x[1]); else m.push([...x]); }
+    return m;
+  }
+
+  /* ---------- Analyse: Zentralheizung (nur Anzeige) ---------- */
+  _heatingSec() {
+    const t = this._config.therme; if (!t) return "";
+    const ids = { p: t.power, f: this._tid("flow"), r: this._tid("ret"), o: this._tid("outdoor") };
+    const h = this._hist("heat", Object.values(ids), 24, false);
+    const t1 = Date.now() / 1000, t0 = t1 - 86400;
+    const p = this._num(t.power), on = !isNaN(p) && p > this._config.burn_threshold;
+    let body;
+    if (!h) body = `<div class="empty">Lade Verlauf …</div>`;
+    else {
+      const runs = this._burnRuns(h[ids.p], this._config.burn_threshold, t0, t1);
+      const N = 144, flow = sample(numSeries(h[ids.f]), t0, t1, N), ret = sample(numSeries(h[ids.r]), t0, t1, N), out = sample(numSeries(h[ids.o]), t0, t1, N);
+      const lines = [
+        ids.f && { pts: toPts(flow, t0, t1), color: "#f87171", w: 2 },
+        ids.r && { pts: toPts(ret, t0, t1), color: "#fdba74", w: 2 },
+        ids.o && { pts: toPts(out, t0, t1), color: "#f7b733", w: 1.5, dash: "4 3" },
+      ].filter(Boolean);
+      let stats = "", notes = "";
+      if (runs) {
+        const mins = runs.reduce((a, x) => a + (x[1] - x[0]), 0) / 60, n = runs.length, avg = n ? mins / n : 0;
+        // Vorlauf und Spreizung, solange der Brenner läuft (5-Minuten-Raster)
+        const M = 288, fs = sample(numSeries(h[ids.f]), t0, t1, M), rs = sample(numSeries(h[ids.r]), t0, t1, M);
+        let fSum = 0, dSum = 0, fN = 0, dN = 0;
+        for (let k = 0; k <= M; k++) {
+          const tt = t0 + (t1 - t0) * k / M;
+          if (!runs.some((x) => tt >= x[0] && tt <= x[1])) continue;
+          if (fs[k] != null) { fSum += fs[k]; fN++; if (rs[k] != null) { dSum += fs[k] - rs[k]; dN++; } }
+        }
+        const spread = dN ? dSum / dN : NaN;
+        stats = this._stat("mdi:fire", "#f87171", fmtDur(mins), "Brenner 24 h") + this._stat("mdi:restart", "#fb923c", String(n), "Starts") +
+          this._stat("mdi:timer-outline", "#60a5fa", n ? fmtDur(avg) : "–", "Ø Laufzeit") +
+          this._stat("mdi:thermometer-chevron-up", "#f87171", fN ? `${de(fSum / fN, 1)}<small>°</small>` : "–", "Ø Vorlauf (brennt)") +
+          this._stat("mdi:swap-vertical", "#34d399", dN ? `${de(spread, 1)}<small>K</small>` : "–", "Spreizung (brennt)");
+        if (n >= 6 && avg < 10) notes += `<div class="note warnn"><b>Takten:</b> ${n} Starts mit durchschnittlich ${fmtDur(avg)} Laufzeit. Der Brenner schaltet häufig – Heizkurve oder Mindest-Vorlauf prüfen.</div>`;
+        if (dN && spread < 8) notes += `<div class="note"><b>Geringe Spreizung</b> (${de(spread, 1)} K): Der Rücklauf liegt nah am Vorlauf, die Brennwertnutzung ist dann eher gering.</div>`;
+        if (!n) notes += `<div class="note">In den letzten 24 h hat der Brenner nicht gebrannt.</div>`;
+      }
+      // live: Brenner läuft, aber alle bekannten Ventile sind (fast) zu
+      const valves = this._rooms().map((r) => this._valve(r, this._st(r.climate))).filter((v) => !isNaN(v));
+      if (on && valves.length >= 2 && valves.every((v) => v < 20)) notes += `<div class="note bad"><b>Jetzt:</b> Der Brenner läuft, obwohl alle ${valves.length} bekannten Ventile (fast) zu sind.</div>`;
+      body = (stats ? `<div class="tvals">${stats}</div>` : "") + notes +
+        `<div class="chist">${this._svg({ t0, t1, lines, shade: (runs || []).map((x) => [x[0], x[1], "#f87171"]), unit: "°C" })}</div>` +
+        this._legend([{ c: "#f87171", t: "Vorlauf" }, { c: "#fdba74", t: "Rücklauf" }, { c: "#f7b733", t: "Außen" }, { c: "#f87171", t: "Brenner läuft (Hintergrund)" }]);
+    }
+    return this._sec("Zentralheizung", "mdi:gas-burner", `<div class="rt ana ${on ? "burn" : ""}">
+      <div class="rtop"><span class="rico">${icon(on ? "mdi:fire" : "mdi:gas-burner")}</span>
+        <span class="rtx"><span class="rname">${esc(t.name)} · ${on ? "Brennt" : "Standby"}</span><span class="rsub">Brennwerttherme · nur Anzeige · letzte 24 h${isNaN(p) ? "" : " · " + Math.round(p) + " W"}</span></span></div>${body}</div>`);
+  }
+
+  /* ---------- Analyse: Räume – kommt die Wärme an? + Geräteverlauf ---------- */
+  _roomHist(x) {
+    const r = x.r, c = this._st(r.climate);
+    const ids = [r.climate, r.temp, r.valve];
+    const h = this._hist("room:" + r.name, ids, 24, true);
+    if (!h) return `<div class="empty">Lade Verlauf …</div>`;
+    const t1 = Date.now() / 1000, t0 = t1 - 86400, N = 288;
+    const cl = h[r.climate], tempList = r.temp && h[r.temp]?.length ? numSeries(h[r.temp]) : numSeries(cl, "current_temperature");
+    const temp = sample(tempList, t0, t1, N), tgt = sample(numSeries(cl, "temperature"), t0, t1, N), st = sample(strSeries(cl), t0, t1, N);
+    let vs = r.valve && h[r.valve]?.length ? numSeries(h[r.valve]) : null;
+    if (!vs) for (const k of ["valve_position", "pi_heating_demand", "position", "valve"]) { const s = numSeries(cl, k); if (s.length) { vs = s; break; } }
+    const valve = vs ? sample(vs, t0, t1, N) : null;
+    const step = 24 / N; let heated = 0, full = 0, fs = 0;
+    for (let k = 0; k <= N; k++) {
+      if (tgt[k] == null || temp[k] == null || ["off", "unavailable", "unknown", null].includes(st[k])) continue;
+      heated += step;
+      const v = valve?.[k];
+      if (v != null && v >= this._config.full_valve) { full += step; if (tgt[k] - temp[k] >= this._config.short_gap) fs += step; }
+    }
+    const lines = [{ pts: toPts(temp, t0, t1), color: "#fb923c", w: 2 }, { pts: toPts(tgt, t0, t1), color: "#38bdf8", w: 1.5, dash: "4 3" }];
+    let out = `<div class="chist">${this._svg({ t0, t1, lines, h: 170 })}</div>` + this._legend([{ c: "#fb923c", t: "Raumtemperatur" }, { c: "#38bdf8", t: "Soll" }]);
+    if (valve) out += `<div class="chist">${this._svg({ t0, t1, lines: [{ pts: toPts(valve, t0, t1), color: "#a78bfa", w: 1.5, fill: true }], min: 0, max: 100, h: 110, dec: 0 })}</div>` + this._legend([{ c: "#a78bfa", t: "Ventilöffnung %" }]);
+    out += `<div class="note">${valve
+      ? `Letzte 24 h: Ventil ≥ ${this._config.full_valve} % für <b>${de(full, 1)} h</b>, davon <b>${de(fs, 1)} h</b> mindestens ${de(this._config.short_gap, 0)} K unter Soll${heated > 0 ? ` (${de(fs / heated * 100, 0)} % der Heizzeit)` : ""}.`
+      : `Für diesen Raum ist keine Ventilstellung bekannt. Mit <b>valve: sensor.…</b> in der Raum-Konfiguration wird die Wärme-Prüfung genau.`}</div>`;
+    return out;
+  }
+
+  _checkSec() {
+    const rows = this._rooms().map((r) => this._check(r)).filter(Boolean);
+    const d = this._diagnose(rows);
+    const noValve = this._rooms().length && !this._rooms().some((r) => !isNaN(this._valve(r, this._st(r.climate))));
+    const list = rows.map((x) => {
+      const open = this._open.has(x.r.name);
+      const meta = `Ist ${de(x.cur, 1)} · Soll ${de(x.tgt, 1)}${isNaN(x.v) ? "" : ` · Ventil ${Math.round(x.v)} %`}`;
+      return `<button class="crow" style="--cc:${x.col}" data-act="rowtoggle" data-room="${esc(x.r.name)}"><span class="dot"></span><span class="cn">${esc(x.r.name)}</span><span class="cs">${esc(x.t)}</span><span class="cm">${meta}</span>${icon(open ? "mdi:chevron-up" : "mdi:chevron-down")}</button>` +
+        (open ? `<div class="cwrap">${this._roomHist(x)}</div>` : "");
+    }).join("");
+    const info = `<div class="note ${d.cls}">${d.t}</div>` +
+      (noValve ? `<div class="note">Hinweis: Für die Räume ist keine Ventilstellung bekannt – „Wärme kommt nicht an“ kann so nicht erkannt werden. Pro Raum <b>valve: sensor.…</b> (Ventilöffnung in %) eintragen.</div>` : "");
+    return this._sec("Räume: kommt die Wärme an?", "mdi:radiator", `<div class="rt ana"><div class="note">Als „kommt nicht an“ gilt: Ventil ≥ ${this._config.full_valve} % offen und Raum ≥ ${de(this._config.short_gap, 0)} K unter Soll. Zeile antippen für den 24-h-Verlauf des Geräts.</div>${info}<div class="cwrap">${list || '<div class="empty">Keine Heizungsräume mit Soll- und Ist-Temperatur.</div>'}</div></div>`);
+  }
+
+  /* ---------- Analyse: Haus-Temperaturverlauf ---------- */
+  _houseSec() {
+    const sensors = [...new Set(this._rooms().map((r) => r.temp).filter(Boolean))];
+    const out = this._tid("outdoor");
+    const h = this._hist("house", [...sensors, out], 24, false);
+    const t1 = Date.now() / 1000, t0 = t1 - 86400;
+    let body;
+    if (!h) body = `<div class="empty">Lade Verlauf …</div>`;
+    else {
+      const N = 96, arrs = sensors.filter((s) => h[s]?.length).map((s) => sample(numSeries(h[s]), t0, t1, N));
+      if (!arrs.length) body = `<div class="empty">Keine Verlaufsdaten</div>`;
+      else {
+        const avg = avgBins(arrs), vals = avg.filter((v) => v != null);
+        const lines = [{ pts: toPts(avg, t0, t1), color: "#fb923c", w: 2.5, fill: true }];
+        if (out && h[out]?.length) lines.push({ pts: toPts(sample(numSeries(h[out]), t0, t1, N), t0, t1), color: "#f7b733", w: 1.5, dash: "4 3" });
+        const nowAvg = (() => { const v = sensors.map((s) => this._num(s)).filter((x) => !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; })();
+        body = `<div class="tvals">${this._stat("mdi:home-thermometer", "#fb923c", isNaN(nowAvg) ? "–" : `${de(nowAvg, 1)}<small>°</small>`, "Haus jetzt")}${this._stat("mdi:arrow-down", "#60a5fa", `${de(Math.min(...vals), 1)}<small>°</small>`, "Min 24 h")}${this._stat("mdi:arrow-up", "#f87171", `${de(Math.max(...vals), 1)}<small>°</small>`, "Max 24 h")}</div>` +
+          `<div class="chist">${this._svg({ t0, t1, lines, h: 200 })}</div>` + this._legend([{ c: "#fb923c", t: `Ø ${arrs.length} Raumsensoren` }, ...(lines.length > 1 ? [{ c: "#f7b733", t: "Außen" }] : [])]);
+      }
+    }
+    return this._sec("Haus-Temperatur", "mdi:home-thermometer", `<div class="rt ana">${body}</div>`);
+  }
+
+  /* ---------- Analyse: Lernen & Backup ---------- */
+  _dataSec() {
+    const rooms = this._rooms().filter((r) => this._learn[r.name]?.length);
+    const rows = rooms.map((r) => {
+      const a = this._learn[r.name], n = a.length;
+      return `<div class="crow" style="--cc:${n >= 3 ? "#34d399" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(r.name)}</span>
+        <span class="cs">${n >= 3 ? `Nachheizen ≈ ${fmtDur(median(a))}` : "lernt noch …"}</span><span class="cm">${n} ${n === 1 ? "Beobachtung" : "Beobachtungen"} · zuletzt ${fmtDur(a[n - 1])}</span></div>`;
+    }).join("");
+    return this._sec("Lernen & Backup", "mdi:school-outline", `<div class="rt ana">
+      <div class="note"><b>Nachheizdauer:</b> Gemessen wird die Zeit, bis ein Raum nach einem Sprung auf ≥ ${de(this._config.short_gap, 0)} K unter Soll wieder bis 0,3 K an den Soll herankommt. Ab drei Beobachtungen zeigt das Dashboard den Median. Es wird nichts automatisch verstellt. Beobachtet wird nur, solange dieses Dashboard geöffnet ist; gespeichert wird in deinem Home-Assistant-Benutzerprofil.</div>
+      <div class="cwrap">${rows || '<div class="empty">Noch keine Beobachtungen.</div>'}</div>
+      <div class="acts"><button class="btn" data-act="bk-export">${icon("mdi:download")}Backup exportieren</button><button class="btn" data-act="bk-import">${icon("mdi:upload")}Backup importieren</button><button class="btn" data-act="bk-reset">${icon("mdi:delete-outline")}Gelerntes zurücksetzen</button></div></div>`);
+  }
+
+  _analysis() { return this._heatingSec() + this._checkSec() + this._houseSec() + this._dataSec(); }
+
+  // Gleicht das DOM nur dort ab, wo sich etwas geändert hat (kein Neuaufbau, kein Flackern, Scrollposition bleibt)
+  _morph(el, html) {
+    if (!el || el._h === html) return;
+    el._h = html;
+    const t = document.createElement("template"); t.innerHTML = html;
+    const sync = (a, b) => {
+      for (const at of [...a.attributes]) if (!b.hasAttribute(at.name)) a.removeAttribute(at.name);
+      for (const at of b.attributes) if (a.getAttribute(at.name) !== at.value) a.setAttribute(at.name, at.value);
+      diff(a, b);
+    };
+    const diff = (a, b) => {
+      const x = [...a.childNodes], y = [...b.childNodes];
+      if (x.length !== y.length) { a.replaceChildren(...y); return; }
+      x.forEach((n, i) => {
+        const m = y[i];
+        if (n.nodeType !== m.nodeType || n.nodeName !== m.nodeName) n.replaceWith(m);
+        else if (n.nodeType === 3) { if (n.data !== m.data) n.data = m.data; }
+        else sync(n, m);
+      });
+    };
+    diff(el, t.content);
+  }
+
+  _render(force = false) {
+    if (!this._hass || !this._config || !this.shadowRoot) return;
+    if (!force) {   // Sensoren melden sich teils jede Sekunde – nicht öfter als nötig neu zeichnen
+      const wait = 800 - (Date.now() - (this._lastR || 0));
+      if (wait > 0) { if (!this._rT) this._rT = setTimeout(() => { this._rT = null; this._render(); }, wait + 20); return; }
+    }
+    const ana = this._floor === "ana";
+    const sig = this._ids().map((id) => { const s = this._st(id); return s ? s.state + s.last_updated : "-"; }).join("|") + this._floor + JSON.stringify(this._pending) + `|${this._hrev}|${this._lrev}|${[...this._open].join(",")}`;
+    if (!force && sig === this._sig) return;
+    this._sig = sig; this._lastR = Date.now();
+
+    const r = this.shadowRoot, fl = this._config.floors;
+    const all = this._floor === "all" || ana;
+    const sel = all ? fl.map((f, i) => [f, i]) : [[fl[Number(this._floor)], Number(this._floor)]].filter((x) => x[0]);
+    const hot = (f) => f.rooms.some((x) => (x.windows || []).some((w) => { const k = this._window(w).k; return (k === "open" || k === "tilt") && ["heat", "cool"].includes(this._kind(this._st(x.climate))); }));
+    const tabs = [`<button class="tab ${this._floor === "all" ? "sel" : ""}" data-act="floor" data-v="all">${icon("mdi:home-city-outline")}<span>Alle</span></button>`,
+      ...fl.map((f, i) => `<button class="tab ${String(i) === String(this._floor) ? "sel" : ""}" data-act="floor" data-v="${i}">${icon(f.icon || "mdi:home")}<span>${esc(f.short || f.name)}</span>${hot(f) ? '<i class="tdot"></i>' : ""}</button>`),
+      `<button class="tab ${ana ? "sel" : ""}" data-act="floor" data-v="ana">${icon("mdi:chart-line")}<span>Analyse</span>${this._alert() ? '<i class="tdot"></i>' : ""}</button>`].join("");
+    const body = sel.map(([f]) => `
+      <section class="floor">
+        ${this._floor === "all" ? `<div class="fl">${icon(f.icon || "mdi:home")}<span>${esc(f.name)}</span></div>` : ""}
+        <div class="rgrid">${f.rooms.map((x) => this._tile(x)).join("")}</div>
+      </section>`).join("");
+
+    if (!r.querySelector(".wrap")) {
+      r.innerHTML = `<style>${STYLE}</style><div class="wrap"><div class="head"><div class="tabs"></div><div class="sum"></div></div><div class="body"></div></div>`;
+    }
+    const bodyHtml = ana ? this._analysis() : (this._config.therme ? `<div class="rgrid thermerow">${this._therme()}</div>` : "") + body;
+    this._morph(r.querySelector(".tabs"), tabs);
+    this._morph(r.querySelector(".sum"), this._summary(sel.map((x) => x[0])));
+    this._morph(r.querySelector(".body"), bodyHtml);
+    if (this._resetScroll) r.querySelector(".body").scrollTop = 0;
+    this._resetScroll = false;
+    requestAnimationFrame(() => this._fit());
+  }
+
+  _backup(act) {
+    if (act === "bk-export") {
+      const blob = new Blob([JSON.stringify({ type: "mg-climate-backup", version: 1, exported: new Date().toISOString(), learn: this._learn }, null, 2)], { type: "application/json" });
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `klima-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } else if (act === "bk-import") {
+      const inp = document.createElement("input"); inp.type = "file"; inp.accept = "application/json,.json";
+      inp.onchange = async () => {
+        try {
+          const j = JSON.parse(await inp.files[0].text());
+          if (j?.type !== "mg-climate-backup" || !isObj(j.learn)) throw new Error("kein Klima-Backup");
+          const n = this._mergeLearn(j.learn, true); this._saveLearn();
+          alert(`Backup eingespielt: ${n} Beobachtungen.`);
+        } catch (e) { alert("Backup konnte nicht gelesen werden: " + e.message); }
+      };
+      inp.click();
+    } else if (act === "bk-reset") {
+      if (confirm("Alle gelernten Nachheizdauern löschen?")) { this._learn = {}; this._ep = {}; this._lrev++; this._saveLearn(); this._render(true); }
+    }
+  }
+
+  _click(e) {
+    const el = e.composedPath().find((n) => n.dataset && n.dataset.act);
+    if (!el) return;
+    e.stopPropagation();
+    const { act, entity } = el.dataset;
+    if (act === "floor") {
+      this._resetScroll = true;
+      this._floor = el.dataset.v;
+      this._render(true);
+    } else if (act === "rowtoggle") {
+      const n = el.dataset.room;
+      this._open.has(n) ? this._open.delete(n) : this._open.add(n);
+      this._render(true);
+    } else if (act.startsWith("bk-")) {
+      this._backup(act);
+    } else if (act === "more" && entity) {
+      const ev = new Event("hass-more-info", { bubbles: true, composed: true });
+      ev.detail = { entityId: entity }; this.dispatchEvent(ev);
+    } else if (act === "tset" && entity) {
+      const c = this._st(entity); if (!c) return;
+      const a = c.attributes, step = a.target_temp_step || 0.5;
+      const cur = this._pending[entity]?.value ?? a.temperature;
+      let v = Math.round((cur + Number(el.dataset.d) * step) / step) * step;
+      if (a.min_temp != null) v = Math.max(a.min_temp, v);
+      if (a.max_temp != null) v = Math.min(a.max_temp, v);
+      const p = this._pending[entity] || {};
+      clearTimeout(p.timer);
+      p.value = v;
+      p.timer = setTimeout(() => {           // kurz warten, damit mehrere Klicks ein Aufruf werden
+        this._hass.callService("climate", "set_temperature", { entity_id: entity, temperature: v });
+        setTimeout(() => { delete this._pending[entity]; this._render(true); }, 1500);
+      }, 700);
+      this._pending[entity] = p;
+      this._render(true);
+    }
+  }
+}
+
+if (!customElements.get("mg-climate-dashboard")) customElements.define("mg-climate-dashboard", MgClimateDashboard);
+if (!window.customCards.some((c) => c.type === "mg-climate-dashboard"))
+  window.customCards.push({ type: "mg-climate-dashboard", name: "MG Klima & Heizung", description: "Heizung, Klima, Fenster, Temperatur und Feuchte pro Raum im Glow-Stil" });
+console.info(`%c MG KLIMA %c ${VERSION} `, "background:#f7b733;color:#111;font-weight:700", "background:#14171e;color:#f7b733");
