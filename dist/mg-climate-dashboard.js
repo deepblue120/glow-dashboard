@@ -24,6 +24,8 @@ const icon = (i, cls = "") => `<ha-icon class="${cls}" icon="${esc(i)}"></ha-ico
 const OFFLINE = ["unavailable", "unknown"];
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const fmtDur = (min) => { const m = Math.round(min); return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`; };
+const isoWeek = (d) => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7)); return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7); };
+const statT = (s) => (typeof s.start === "number" ? (s.start > 1e11 ? s.start / 1000 : s.start) : Date.parse(s.start) / 1000);
 const hhmm = (t) => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 
 /* ---------- Verlaufsdaten (history/history_during_period) ---------- */
@@ -55,6 +57,8 @@ const DEFAULT = {
   burn_threshold: 30,         // Therme-Leistung > W = brennt
   full_valve: 90,             // Ventil ab x % = „voll offen“ (Wärme-Check)
   short_gap: 1,               // ab x K unter Soll = „zu kalt“ (Wärme-Check)
+  therme_show: "floors",     // Therme-Kachel: "floors" (nur Etagen-Reiter), "all" (nur Reiter Alle) oder "both"
+  // outdoor: "sensor.…"     // Außentemperatur für die Analyse (sonst Therme-Wert mit key: outdoor)
   short_minutes: 60,          // so lange am Stück „Ventil auf + zu kalt“, bevor „Wärme kommt nicht an“ gemeldet wird
   // Optional pro Raum: valve: "sensor.…" (Ventilstellung in %). Sonst Attribute valve_position / pi_heating_demand; ohne Wert gilt hvac_action „heating“ als „Ventil auf“.
   floors: [
@@ -220,6 +224,13 @@ ha-icon{--mdc-icon-size:22px;display:inline-flex}
 svg.chart{width:100%;height:auto;display:block}
 svg.chart .ax{fill:var(--dim);font-size:10px;font-family:inherit}
 svg.chart .gl{stroke:var(--line);stroke-width:1}
+.pbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.pseg,.pnav{display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:14px;padding:3px}
+.pb{height:32px;padding:0 12px;border-radius:11px;font-size:13.5px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;text-align:center}
+.pb:hover:not(:disabled){background:rgba(255,255,255,.07);color:var(--text)}
+.pb.sel{background:rgba(255,255,255,.09);color:var(--text)}
+.pb:disabled{opacity:.35;cursor:default}
+.plabel{min-width:150px;text-align:center;font-size:14px;font-weight:600;padding:0 6px}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin:4px 6px 2px}
 .legend i{display:inline-block;width:12px;height:3px;border-radius:2px;background:var(--cc);margin-right:6px;vertical-align:middle}
 .empty{padding:18px;text-align:center;color:var(--muted);font-size:13.5px}
@@ -251,6 +262,7 @@ class MgClimateDashboard extends HTMLElement {
   constructor() {
     super();
     this._hc = new Map();      // Verlaufs-Cache
+    this._hp = { mode: "24h", off: 0 };   // Zeitraum des Haus-Temperaturverlaufs
     this._hrev = 0;            // zählt eintreffende Verlaufsdaten (für die Render-Signatur)
     this._open = new Set();    // aufgeklappte Räume (Geräteverlauf)
     this._learn = {};          // gelernte Nachheizdauern je Raum (Minuten)
@@ -356,8 +368,8 @@ class MgClimateDashboard extends HTMLElement {
   }
 
   /* ---------- Verlaufsdaten ---------- */
-  async _hget(ids, hours, full) {
-    const end = new Date(), start = new Date(end.getTime() - hours * 3600e3);
+  async _hget(ids, hours, full, range) {
+    const end = range ? new Date(range.t1 * 1000) : new Date(), start = range ? new Date(range.t0 * 1000) : new Date(end.getTime() - hours * 3600e3);
     return this._hass.callWS({
       type: "history/history_during_period",
       start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: ids,
@@ -365,16 +377,24 @@ class MgClimateDashboard extends HTMLElement {
     });
   }
 
-  // liefert gecachte Daten (oder null, solange sie laden) und stößt bei Bedarf einen Abruf an (Cache 5 min)
-  _hist(key, ids, hours, full = false) {
-    ids = [...new Set(ids.filter(Boolean))].filter((id) => this._st(id));
-    if (!ids.length) return {};
+  // liefert gecachte Daten (oder null, solange sie laden) und stößt bei Bedarf einen Abruf an (Standard: Cache 5 min)
+  _cache(key, fn, ttl = 300000) {
     const c = this._hc.get(key);
-    if (c && (c.busy || Date.now() - c.t < 300000)) return c.data;
+    if (c && (c.busy || Date.now() - c.t < ttl)) return c.data;
     this._hc.set(key, { t: c?.t ?? 0, data: c?.data ?? null, busy: true });
     const done = (data) => { this._hc.set(key, { t: Date.now(), data, busy: false }); this._hrev++; this._render(true); };
-    this._hget(ids, hours, full).then((d) => done(d || {})).catch(() => done({}));
+    fn().then((d) => done(d || {})).catch(() => done({}));
     return c?.data ?? null;
+  }
+  _hist(key, ids, hours, full = false, range, ttl) {
+    ids = [...new Set(ids.filter(Boolean))].filter((id) => this._st(id));
+    if (!ids.length) return {};
+    return this._cache(key, () => this._hget(ids, hours, full, range), ttl);
+  }
+  _stats(key, ids, a, b, period, ttl) {
+    ids = [...new Set(ids.filter(Boolean))].filter((id) => this._st(id));
+    if (!ids.length) return {};
+    return this._cache(key, () => this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(a * 1000).toISOString(), end_time: new Date(b * 1000).toISOString(), statistic_ids: ids, period, types: ["mean"] }), ttl);
   }
 
   /* ---------- Lernen (Nachheizdauer) ---------- */
@@ -633,9 +653,12 @@ class MgClimateDashboard extends HTMLElement {
       const v = lo + (hi - lo) * i / 4, yy = y(v).toFixed(1);
       g += `<line class="gl" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="ax" x="${L - 6}" y="${(+yy + 3).toFixed(1)}" text-anchor="end">${de(v, o.dec ?? 1)}</text>`;
     }
-    for (let i = 0; i <= 4; i++) {
-      const t = o.t0 + (o.t1 - o.t0) * i / 4;
-      g += `<text class="ax" x="${x(t).toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? "start" : i === 4 ? "end" : "middle"}">${hhmm(t)}</text>`;
+    const ticks = o.ticks || [0, 1, 2, 3, 4].map((i) => { const t = o.t0 + (o.t1 - o.t0) * i / 4; return [t, hhmm(t)]; });
+    for (const [t, lab] of ticks) {
+      const xx = x(t); if (xx < L - 1 || xx > W - R + 1) continue;
+      const an = xx < L + 18 ? "start" : xx > W - R - 18 ? "end" : "middle";
+      if (o.ticks) g += `<line class="gl" x1="${xx.toFixed(1)}" x2="${xx.toFixed(1)}" y1="${T}" y2="${T + ph}"/>`;
+      g += `<text class="ax" x="${xx.toFixed(1)}" y="${H - 5}" text-anchor="${an}">${esc(lab)}</text>`;
     }
     const shade = (o.shade || []).map(([a, b, c]) => `<rect x="${x(a).toFixed(1)}" y="${T}" width="${Math.max(1, x(b) - x(a)).toFixed(1)}" height="${ph}" fill="${c}" opacity=".16"/>`).join("");
     const ls = o.lines.map((l) => (l.fill ? `<path d="${area(l.pts)}" fill="${l.color}" opacity=".18"/>` : "") +
@@ -753,27 +776,87 @@ class MgClimateDashboard extends HTMLElement {
     return this._sec("Räume: kommt die Wärme an?", "mdi:radiator", `<div class="rt ana"><div class="note">Als „kommt nicht an“ gilt: Ventil auf (≥ ${this._config.full_valve} %, ohne Ventilwert: Thermostat meldet „heizt“) und Raum ≥ ${de(this._config.short_gap, 0)} K unter Soll – seit mindestens ${fmtDur(this._config.short_minutes)}. Zeile antippen für den 24-h-Verlauf des Geräts.</div>${info}<div class="cwrap">${list || '<div class="empty">Keine Heizungsräume mit Soll- und Ist-Temperatur.</div>'}</div></div>`);
   }
 
-  /* ---------- Analyse: Haus-Temperaturverlauf ---------- */
+  /* ---------- Analyse: Haus-Temperaturverlauf (volle Stunden, Zeitraum wählbar) ---------- */
+  _outdoor() {
+    const c = this._config;
+    return c.outdoor || this._tid("outdoor") || (c.therme?.values || []).find((v) => /gart|auß|auss|outdoor/i.test(v.name || ""))?.entity;
+  }
+
+  _hRange() {
+    const { mode, off } = this._hp, now = new Date(), tn = now.getTime() / 1000, T = (d) => d.getTime() / 1000;
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    if (mode === "24h") { const f = new Date(now); f.setMinutes(0, 0, 0); return { a: T(f) - 86400, b: tn, bin: 3600, hist: true }; }
+    if (mode === "day") return { a: T(new Date(y, m, d + off)), b: T(new Date(y, m, d + off + 1)), bin: 3600, hist: true };
+    if (mode === "week") { const wd = (now.getDay() + 6) % 7, s0 = d - wd + off * 7; return { a: T(new Date(y, m, s0)), b: T(new Date(y, m, s0 + 7)), bin: 3600, per: "hour" }; }
+    if (mode === "month") return { a: T(new Date(y, m + off, 1)), b: T(new Date(y, m + off + 1, 1)), bin: 86400, per: "day" };
+    return { a: T(new Date(y + off, 0, 1)), b: T(new Date(y + off + 1, 0, 1)), bin: 86400, per: "day" };
+  }
+
+  _hLabel(R) {
+    const { mode, off } = this._hp, a = new Date(R.a * 1000), f = (d, o) => d.toLocaleDateString("de-DE", o);
+    if (mode === "24h") return "Letzte 24 Stunden";
+    if (mode === "day") return off === 0 ? "Heute" : off === -1 ? "Gestern" : f(a, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+    if (mode === "week") return `KW ${isoWeek(a)} · ${f(a, { day: "numeric", month: "short" })} – ${f(new Date((R.b - 1) * 1000), { day: "numeric", month: "short" })}`;
+    if (mode === "month") return f(a, { month: "long", year: "numeric" });
+    return String(a.getFullYear());
+  }
+
+  _hTicks(R) {
+    const { mode } = this._hp, out = [], a = new Date(R.a * 1000), pad = (n) => String(n).padStart(2, "0");
+    if (mode === "24h" || mode === "day") { for (let t = R.a; t <= R.b + 1; t += 4 * 3600) out.push([t, pad(new Date(t * 1000).getHours()) + ":00"]); return out; }
+    const days = Math.round((R.b - R.a) / 86400);
+    if (mode === "week") { for (let i = 0; i < 7; i++) { const d = new Date(a.getFullYear(), a.getMonth(), a.getDate() + i); out.push([d.getTime() / 1000, d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric" })]); } return out; }
+    if (mode === "month") { for (let i = 0; i < days; i += 5) { const d = new Date(a.getFullYear(), a.getMonth(), 1 + i); out.push([d.getTime() / 1000, String(d.getDate())]); } return out; }
+    for (let i = 0; i < 12; i++) { const d = new Date(a.getFullYear(), i, 1); out.push([d.getTime() / 1000, d.toLocaleDateString("de-DE", { month: "short" })]); }
+    return out;
+  }
+
+  _hCtrl(R) {
+    const { mode, off } = this._hp, M = [["24h", "24 h"], ["day", "Tag"], ["week", "Woche"], ["month", "Monat"], ["year", "Jahr"]];
+    const seg = M.map(([k, l]) => `<button class="pb ${mode === k ? "sel" : ""}" data-act="hp-mode" data-v="${k}">${l}</button>`).join("");
+    const nav = mode === "24h" ? "" : `<div class="pnav"><button class="pb" data-act="hp-nav" data-d="-1" aria-label="zurück">‹</button><span class="plabel">${esc(this._hLabel(R))}</span><button class="pb" data-act="hp-nav" data-d="1" aria-label="weiter" ${off >= 0 ? "disabled" : ""}>›</button><button class="pb" data-act="hp-now" ${off === 0 ? "disabled" : ""}>Heute</button></div>`;
+    return `<div class="pbar"><div class="pseg">${seg}</div>${nav}</div>`;
+  }
+
   _houseSec() {
-    const sensors = [...new Set(this._rooms().map((r) => r.temp).filter(Boolean))];
-    const out = this._tid("outdoor");
-    const h = this._hist("house", [...sensors, out], 24, false);
-    const t1 = Date.now() / 1000, t0 = t1 - 86400;
-    let body;
-    if (!h) body = `<div class="empty">Lade Verlauf …</div>`;
-    else {
-      const N = 96, arrs = sensors.filter((s) => h[s]?.length).map((s) => sample(numSeries(h[s]), t0, t1, N));
-      if (!arrs.length) body = `<div class="empty">Keine Verlaufsdaten</div>`;
-      else {
-        const avg = avgBins(arrs), vals = avg.filter((v) => v != null);
-        const lines = [{ pts: toPts(avg, t0, t1), color: "#fb923c", w: 2.5, fill: true }];
-        if (out && h[out]?.length) lines.push({ pts: toPts(sample(numSeries(h[out]), t0, t1, N), t0, t1), color: "#f7b733", w: 1.5, dash: "4 3" });
-        const nowAvg = (() => { const v = sensors.map((s) => this._num(s)).filter((x) => !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; })();
-        body = `<div class="tvals">${this._stat("mdi:home-thermometer", "#fb923c", isNaN(nowAvg) ? "–" : `${de(nowAvg, 1)}<small>°</small>`, "Haus jetzt")}${this._stat("mdi:arrow-down", "#60a5fa", `${de(Math.min(...vals), 1)}<small>°</small>`, "Min 24 h")}${this._stat("mdi:arrow-up", "#f87171", `${de(Math.max(...vals), 1)}<small>°</small>`, "Max 24 h")}</div>` +
-          `<div class="chist">${this._svg({ t0, t1, lines, h: 200 })}</div>` + this._legend([{ c: "#fb923c", t: `Ø ${arrs.length} Raumsensoren` }, ...(lines.length > 1 ? [{ c: "#f7b733", t: "Außen" }] : [])]);
+    const sensors = [...new Set(this._rooms().map((r) => r.temp).filter(Boolean))], out = this._outdoor();
+    const R = this._hRange(), ids = [...sensors, out].filter(Boolean), tn = Date.now() / 1000, lim = Math.min(tn, R.b);
+    const n = Math.ceil((R.b - R.a) / R.bin - 1e-9), key = `house:${this._hp.mode}:${R.a}`, ttl = R.b < tn ? 3600e3 : 300e3;
+    const h = R.hist ? this._hist(key, ids, 0, false, { t0: R.a, t1: lim }, ttl) : this._stats(key, ids, R.a, R.b, R.per, ttl);
+    const ctrl = this._hCtrl(R);
+    if (!h) return this._sec("Haus-Temperatur", "mdi:home-thermometer", `<div class="rt ana">${ctrl}<div class="empty">Lade Verlauf …</div></div>`);
+    // Mittelwert je Bin (volle Stunden bzw. Tage); Verlauf aus der History, lange Zeiträume aus den Langzeitstatistiken
+    const bins = (id) => {
+      const L = h[id]; if (!L?.length) return null;
+      let arr;
+      if (!R.hist) {
+        arr = Array(n).fill(null);
+        for (const s of L) { const i = Math.round((statT(s) - R.a) / R.bin); if (i >= 0 && i < n && s.mean != null) arr[i] = s.mean; }
+      } else {
+        const per = R.bin / 300, g = sample(numSeries(L), R.a, R.a + n * R.bin, n * per);
+        arr = [];
+        for (let i = 0; i < n; i++) { let sum = 0, c = 0; for (let j = 0; j < per; j++) { const k = i * per + j; if (R.a + k * 300 > lim || g[k] == null) continue; sum += g[k]; c++; } arr.push(c ? sum / c : null); }
       }
-    }
-    return this._sec("Haus-Temperatur", "mdi:home-thermometer", `<div class="rt ana">${body}</div>`);
+      return arr.some((v) => v != null) ? arr : null;
+    };
+    const arrs = sensors.map(bins).filter(Boolean), oarr = out ? bins(out) : null;
+    if (!arrs.length) return this._sec("Haus-Temperatur", "mdi:home-thermometer", `<div class="rt ana">${ctrl}<div class="empty">${R.hist ? "Keine Verlaufsdaten" : "Keine Langzeitstatistik für diese Sensoren im Zeitraum"}</div></div>`);
+    const avg = avgBins(arrs);
+    const pts = (arr) => arr.map((v, i) => { if (v == null) return null; const s = R.a + i * R.bin, e = Math.max(s, Math.min(s + R.bin, lim)); return [(s + e) / 2, v]; });
+    const mean = (arr) => { const v = (arr || []).filter((x) => x != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN; };
+    const vals = avg.filter((v) => v != null), now = (ids2) => mean(ids2.map((id) => this._num(id)).filter((x) => !isNaN(x)));
+    const T1 = (v) => (isNaN(v) ? "–" : `${de(v, 1)}<small>°</small>`);
+    const lines = [{ pts: pts(avg), color: "#fb923c", w: 2.5, fill: true }];
+    if (oarr) lines.push({ pts: pts(oarr), color: "#38bdf8", w: 2 });
+    const tiles = this._stat("mdi:home-thermometer", "#fb923c", T1(now(sensors)), "Haus jetzt") + this._stat("mdi:chart-line-variant", "#fb923c", T1(mean(avg)), "Haus Ø") +
+      this._stat("mdi:arrow-down", "#60a5fa", T1(Math.min(...vals)), "Haus min") + this._stat("mdi:arrow-up", "#f87171", T1(Math.max(...vals)), "Haus max") +
+      (out ? this._stat("mdi:sun-thermometer", "#38bdf8", T1(now([out])), "Außen jetzt") + this._stat("mdi:chart-line-variant", "#38bdf8", T1(mean(oarr)), "Außen Ø") : "");
+    const hint = R.bin === 3600 ? "Stundenmittel" : "Tagesmittel";
+    return this._sec("Haus-Temperatur", "mdi:home-thermometer", `<div class="rt ana">${ctrl}<div class="tvals">${tiles}</div>` +
+      `<div class="chist">${this._svg({ t0: R.a, t1: R.b, lines, h: 210, ticks: this._hTicks(R) })}</div>` +
+      this._legend([{ c: "#fb923c", t: `Ø ${arrs.length} Raumsensoren (${hint})` }, ...(oarr ? [{ c: "#38bdf8", t: "Außentemperatur" }] : [])]) +
+      (out && !oarr ? `<div class="note">Für den Außensensor (${esc(out)}) liegen im Zeitraum keine Daten vor.</div>` : "") +
+      (!out ? `<div class="note">Keine Außentemperatur gefunden – in der Karte <b>outdoor: sensor.…</b> eintragen.</div>` : "") + `</div>`);
   }
 
   /* ---------- Analyse: Lernen & Backup ---------- */
@@ -822,7 +905,7 @@ class MgClimateDashboard extends HTMLElement {
       if (wait > 0) { if (!this._rT) this._rT = setTimeout(() => { this._rT = null; this._render(); }, wait + 20); return; }
     }
     const ana = this._floor === "ana";
-    const sig = this._ids().map((id) => { const s = this._st(id); return s ? s.state + s.last_updated : "-"; }).join("|") + this._floor + JSON.stringify(this._pending) + `|${this._hrev}|${this._lrev}|${[...this._open].join(",")}`;
+    const sig = this._ids().map((id) => { const s = this._st(id); return s ? s.state + s.last_updated : "-"; }).join("|") + this._floor + JSON.stringify(this._pending) + `|${this._hrev}|${this._lrev}|${this._hp.mode}${this._hp.off}|${[...this._open].join(",")}`;
     if (!force && sig === this._sig) return;
     this._sig = sig; this._lastR = Date.now();
 
@@ -842,7 +925,9 @@ class MgClimateDashboard extends HTMLElement {
     if (!r.querySelector(".wrap")) {
       r.innerHTML = `<style>${STYLE}</style><div class="wrap"><div class="head"><div class="tabs"></div><div class="sum"></div></div><div class="body"></div></div>`;
     }
-    const bodyHtml = ana ? this._analysis() : (this._config.therme ? `<div class="rgrid thermerow">${this._therme()}</div>` : "") + body;
+    const ts = this._config.therme_show || "floors";
+    const showT = this._config.therme && (this._floor === "all" ? ts !== "floors" : ts !== "all");
+    const bodyHtml = ana ? this._analysis() : (showT ? `<div class="rgrid thermerow">${this._therme()}</div>` : "") + body;
     this._morph(r.querySelector(".tabs"), tabs);
     this._morph(r.querySelector(".sum"), this._summary(sel.map((x) => x[0])));
     this._morph(r.querySelector(".body"), bodyHtml);
@@ -885,6 +970,12 @@ class MgClimateDashboard extends HTMLElement {
       const n = el.dataset.room;
       this._open.has(n) ? this._open.delete(n) : this._open.add(n);
       this._render(true);
+    } else if (act === "hp-mode") {
+      this._hp = { mode: el.dataset.v, off: 0 }; this._render(true);
+    } else if (act === "hp-nav") {
+      this._hp = { ...this._hp, off: Math.min(0, this._hp.off + Number(el.dataset.d)) }; this._render(true);
+    } else if (act === "hp-now") {
+      this._hp = { ...this._hp, off: 0 }; this._render(true);
     } else if (act.startsWith("bk-")) {
       this._backup(act);
     } else if (act === "more" && entity) {
