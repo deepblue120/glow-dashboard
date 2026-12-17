@@ -33,6 +33,7 @@ const numSeries = (list, attr) => (list || []).map((e) => {
   const v = parseFloat(attr ? attrOf(e, attr) : (e.s ?? e.state));
   return isNaN(v) ? null : [tsOf(e), v];
 }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+const attrSeries = (list, attr) => (list || []).map((e) => [tsOf(e), attrOf(e, attr)]).filter((x) => x[1] != null).sort((a, b) => a[0] - b[0]);
 const strSeries = (list) => (list || []).map((e) => [tsOf(e), e.s ?? e.state]).sort((a, b) => a[0] - b[0]);
 // Treppenwerte auf n+1 gleichmäßige Zeitpunkte abtasten
 const sample = (series, t0, t1, n) => {
@@ -54,7 +55,8 @@ const DEFAULT = {
   burn_threshold: 30,         // Therme-Leistung > W = brennt
   full_valve: 90,             // Ventil ab x % = „voll offen“ (Wärme-Check)
   short_gap: 1,               // ab x K unter Soll = „zu kalt“ (Wärme-Check)
-  // Optional pro Raum: valve: "sensor.…" (Ventilstellung in %). Sonst werden die Attribute valve_position / pi_heating_demand gesucht.
+  short_minutes: 60,          // so lange am Stück „Ventil auf + zu kalt“, bevor „Wärme kommt nicht an“ gemeldet wird
+  // Optional pro Raum: valve: "sensor.…" (Ventilstellung in %). Sonst Attribute valve_position / pi_heating_demand; ohne Wert gilt hvac_action „heating“ als „Ventil auf“.
   floors: [
     { name: "Erdgeschoss", short: "EG", icon: "mdi:home-floor-0", rooms: [
       { name: "WZ Tür", climate: "climate.heizung_wohn_tur_thermostat", temp: "sensor.temperatur_wohnzimmer_temperature", humidity: "sensor.temperatur_wohnzimmer_humidity",
@@ -255,6 +257,7 @@ class MgClimateDashboard extends HTMLElement {
     this._lrev = 0;
     this._ep = {};             // laufende Aufheiz-Episoden
     this._pg = {};             // letzte Abweichung je Raum
+    this._ss = {};             // Beginn der aktuellen „Ventil auf + zu kalt“-Phase je Raum (ms)
   }
 
   setConfig(config) {
@@ -401,13 +404,42 @@ class MgClimateDashboard extends HTMLElement {
     this._lT = setTimeout(() => { this._hass?.callWS({ type: "frontend/set_user_data", key: "mg_climate_learn", value: this._learn }).catch(() => {}); }, 15000);
   }
 
+  // Beim ersten Laden aus den letzten 24 h herleiten, seit wann ein Raum schon „Ventil auf + zu kalt“ ist
+  _seedRuns() {
+    if (this._seedTried) return;
+    const rooms = this._rooms(), ids = [...new Set(rooms.flatMap((r) => [r.climate, r.valve]).filter(Boolean))].filter((id) => this._st(id));
+    if (!ids.length) return;
+    this._seedTried = true;
+    this._hget(ids, 24, true).then((h) => {
+      const t1 = Date.now() / 1000, t0 = t1 - 86400, N = 288, cfg = this._config;
+      for (const r of rooms) {
+        const x = this._check(r), cl = h?.[r.climate];
+        if (!x?.cond || !cl?.length) continue;
+        const cur = sample(numSeries(cl, "current_temperature"), t0, t1, N), tgt = sample(numSeries(cl, "temperature"), t0, t1, N);
+        const st = sample(strSeries(cl), t0, t1, N), hasAct = cl.some((e) => attrOf(e, "hvac_action") != null);
+        const act = hasAct ? sample(attrSeries(cl, "hvac_action"), t0, t1, N) : null;
+        let vs = r.valve && h[r.valve]?.length ? numSeries(h[r.valve]) : null;
+        if (!vs) for (const k of ["valve_position", "pi_heating_demand", "position", "valve"]) { const q = numSeries(cl, k); if (q.length) { vs = q; break; } }
+        const valve = vs ? sample(vs, t0, t1, N) : null;
+        const ok = (k) => cur[k] != null && tgt[k] != null && tgt[k] - cur[k] >= cfg.short_gap &&
+          (valve ? valve[k] != null && valve[k] >= cfg.full_valve : act ? act[k] === "heating" : st[k] === "heat");
+        let k = N; while (k >= 0 && ok(k)) k--;
+        const start = k < 0 ? t0 : t0 + (t1 - t0) * (k + 1) / N;
+        this._ss[r.name] = Math.min(this._ss[r.name] ?? Infinity, start * 1000);
+      }
+      this._lrev++; this._render(true);
+    }).catch(() => {});
+  }
+
   // Aufheiz-Episode: Raum fällt auf ≥ 1 K unter Soll → wieder bis 0,3 K an Soll. Nur beobachtete Episoden zählen.
   _track() {
     if (!this._config || !this._hass) return;
+    this._seedRuns();
     const now = Date.now(), gapMin = this._config.short_gap;
     for (const f of this._config.floors) for (const r of f.rooms) {
       if (!r.climate || r.type) continue;
       const x = this._check(r), e = this._ep[r.name];
+      if (x?.cond) this._ss[r.name] ??= now; else delete this._ss[r.name];
       if (!x || x.k === "paused") { delete this._ep[r.name]; delete this._pg[r.name]; continue; }
       const prev = this._pg[r.name]; this._pg[r.name] = x.gap;
       if (!e) { if (prev != null && prev < gapMin && x.gap >= gapMin) this._ep[r.name] = { t: now, tgt: x.tgt }; continue; }
@@ -556,12 +588,16 @@ class MgClimateDashboard extends HTMLElement {
     if (a.current_temperature == null || a.temperature == null || isNaN(cur) || isNaN(tgt)) return null;
     const cfg = this._config, v = this._valve(r, c), gap = tgt - cur;
     const win = (r.windows || []).some((w) => ["open", "tilt"].includes(this._window(w).k));
+    // „Ventil auf“: gemessene Stellung, sonst meldet das Thermostat „heizt“
+    const demand = !isNaN(v) ? v >= cfg.full_valve : this._kind(c) === "heat";
+    const cond = !win && demand && gap >= cfg.short_gap;
+    const since = this._ss[r.name], mins = since ? (Date.now() - since) / 60000 : 0;
     let k, t, col;
     if (win) { k = "paused"; t = "Fenster offen – pausiert"; col = "#60a5fa"; }
-    else if (gap >= cfg.short_gap && v >= cfg.full_valve) { k = "short"; t = "Wärme kommt nicht an"; col = "#f87171"; }
-    else if (gap >= cfg.short_gap) { k = "warm"; t = !isNaN(v) ? `Heizt auf · Ventil ${Math.round(v)} %` : "Unter Soll"; col = "#fb923c"; }
+    else if (cond && mins >= cfg.short_minutes) { k = "short"; t = `Wärme kommt nicht an · seit ${fmtDur(mins)}`; col = "#f87171"; }
+    else if (gap >= cfg.short_gap) { k = "warm"; t = (demand ? "Heizt auf" + (cond && mins >= 1 ? ` · seit ${fmtDur(mins)} unter Soll` : "") : "Unter Soll") + (!isNaN(v) ? ` · Ventil ${Math.round(v)} %` : ""); col = "#fb923c"; }
     else { k = "ok"; t = "Soll erreicht"; col = "#34d399"; }
-    return { r, k, t, col, cur, tgt, gap, v };
+    return { r, k, t, col, cur, tgt, gap, v, cond };
   }
 
   _diagnose(rows) {
@@ -685,26 +721,27 @@ class MgClimateDashboard extends HTMLElement {
     let vs = r.valve && h[r.valve]?.length ? numSeries(h[r.valve]) : null;
     if (!vs) for (const k of ["valve_position", "pi_heating_demand", "position", "valve"]) { const s = numSeries(cl, k); if (s.length) { vs = s; break; } }
     const valve = vs ? sample(vs, t0, t1, N) : null;
+    const hasAct = (cl || []).some((e) => attrOf(e, "hvac_action") != null), act = hasAct ? sample(attrSeries(cl, "hvac_action"), t0, t1, N) : null;
     const step = 24 / N; let heated = 0, full = 0, fs = 0;
     for (let k = 0; k <= N; k++) {
       if (tgt[k] == null || temp[k] == null || ["off", "unavailable", "unknown", null].includes(st[k])) continue;
       heated += step;
       const v = valve?.[k];
-      if (v != null && v >= this._config.full_valve) { full += step; if (tgt[k] - temp[k] >= this._config.short_gap) fs += step; }
+      const dem = valve ? v != null && v >= this._config.full_valve : act ? act[k] === "heating" : st[k] === "heat";
+      if (dem) { full += step; if (tgt[k] - temp[k] >= this._config.short_gap) fs += step; }
     }
     const lines = [{ pts: toPts(temp, t0, t1), color: "#fb923c", w: 2 }, { pts: toPts(tgt, t0, t1), color: "#38bdf8", w: 1.5, dash: "4 3" }];
     let out = `<div class="chist">${this._svg({ t0, t1, lines, h: 170 })}</div>` + this._legend([{ c: "#fb923c", t: "Raumtemperatur" }, { c: "#38bdf8", t: "Soll" }]);
     if (valve) out += `<div class="chist">${this._svg({ t0, t1, lines: [{ pts: toPts(valve, t0, t1), color: "#a78bfa", w: 1.5, fill: true }], min: 0, max: 100, h: 110, dec: 0 })}</div>` + this._legend([{ c: "#a78bfa", t: "Ventilöffnung %" }]);
     out += `<div class="note">${valve
       ? `Letzte 24 h: Ventil ≥ ${this._config.full_valve} % für <b>${de(full, 1)} h</b>, davon <b>${de(fs, 1)} h</b> mindestens ${de(this._config.short_gap, 0)} K unter Soll${heated > 0 ? ` (${de(fs / heated * 100, 0)} % der Heizzeit)` : ""}.`
-      : `Für diesen Raum ist keine Ventilstellung bekannt. Mit <b>valve: sensor.…</b> in der Raum-Konfiguration wird die Wärme-Prüfung genau.`}</div>`;
+      : `Letzte 24 h: Thermostat heizte <b>${de(full, 1)} h</b>, davon <b>${de(fs, 1)} h</b> mindestens ${de(this._config.short_gap, 0)} K unter Soll${heated > 0 ? ` (${de(fs / heated * 100, 0)} % der Heizzeit)` : ""}. Ohne Ventilwert gilt „heizt“ als Ventil auf.`}</div>`;
     return out;
   }
 
   _checkSec() {
     const rows = this._rooms().map((r) => this._check(r)).filter(Boolean);
     const d = this._diagnose(rows);
-    const noValve = this._rooms().length && !this._rooms().some((r) => !isNaN(this._valve(r, this._st(r.climate))));
     const list = rows.map((x) => {
       const open = this._open.has(x.r.name);
       const meta = `Ist ${de(x.cur, 1)} · Soll ${de(x.tgt, 1)}${isNaN(x.v) ? "" : ` · Ventil ${Math.round(x.v)} %`}`;
@@ -712,8 +749,8 @@ class MgClimateDashboard extends HTMLElement {
         (open ? `<div class="cwrap">${this._roomHist(x)}</div>` : "");
     }).join("");
     const info = `<div class="note ${d.cls}">${d.t}</div>` +
-      (noValve ? `<div class="note">Hinweis: Für die Räume ist keine Ventilstellung bekannt – „Wärme kommt nicht an“ kann so nicht erkannt werden. Pro Raum <b>valve: sensor.…</b> (Ventilöffnung in %) eintragen.</div>` : "");
-    return this._sec("Räume: kommt die Wärme an?", "mdi:radiator", `<div class="rt ana"><div class="note">Als „kommt nicht an“ gilt: Ventil ≥ ${this._config.full_valve} % offen und Raum ≥ ${de(this._config.short_gap, 0)} K unter Soll. Zeile antippen für den 24-h-Verlauf des Geräts.</div>${info}<div class="cwrap">${list || '<div class="empty">Keine Heizungsräume mit Soll- und Ist-Temperatur.</div>'}</div></div>`);
+      "";
+    return this._sec("Räume: kommt die Wärme an?", "mdi:radiator", `<div class="rt ana"><div class="note">Als „kommt nicht an“ gilt: Ventil auf (≥ ${this._config.full_valve} %, ohne Ventilwert: Thermostat meldet „heizt“) und Raum ≥ ${de(this._config.short_gap, 0)} K unter Soll – seit mindestens ${fmtDur(this._config.short_minutes)}. Zeile antippen für den 24-h-Verlauf des Geräts.</div>${info}<div class="cwrap">${list || '<div class="empty">Keine Heizungsräume mit Soll- und Ist-Temperatur.</div>'}</div></div>`);
   }
 
   /* ---------- Analyse: Haus-Temperaturverlauf ---------- */
