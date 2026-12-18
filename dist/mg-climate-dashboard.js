@@ -449,7 +449,7 @@ class MgClimateDashboard extends HTMLElement {
         let vs = r.valve && h[r.valve]?.length ? numSeries(h[r.valve]) : null;
         if (!vs) for (const k of ["valve_position", "pi_heating_demand", "position", "valve"]) { const q = numSeries(cl, k); if (q.length) { vs = q; break; } }
         const valve = vs ? sample(vs, t0, t1, N) : null;
-        const ok = (k) => cur[k] != null && tgt[k] != null && tgt[k] - cur[k] >= cfg.short_gap &&
+        const ok = (k) => st[k] !== "off" && cur[k] != null && tgt[k] != null && tgt[k] - cur[k] >= cfg.short_gap &&
           (valve ? valve[k] != null && valve[k] >= cfg.full_valve : act ? act[k] === "heating" : st[k] === "heat");
         let k = N; while (k >= 0 && ok(k)) k--;
         const start = k < 0 ? t0 : t0 + (t1 - t0) * (k + 1) / N;
@@ -503,6 +503,7 @@ class MgClimateDashboard extends HTMLElement {
 
   _kind(c) {
     if (!c || OFFLINE.includes(c.state)) return "na";
+    if (c.state === "off") return "off";   // hvac_action bleibt bei vielen Thermostaten nach dem Ausschalten auf „heating“ stehen
     const a = c.attributes, act = a.hvac_action, m = act || c.state;
     // Ohne hvac_action ist c.state nur der Modus. Dann Ist/Soll vergleichen (0,3 K Hysterese).
     const cur = Number(a.current_temperature), tgt = Number(a.temperature);
@@ -872,7 +873,7 @@ class MgClimateDashboard extends HTMLElement {
       if (!vs) for (const k of ["valve_position", "pi_heating_demand", "position", "valve"]) { const q = numSeries(cl, k); if (q.length) { vs = q; break; } }
       const valve = vs ? sample(vs, R.a, R.a + N * STEP, N) : null;
       const cur = sample(numSeries(cl, "current_temperature"), R.a, R.a + N * STEP, N), tgt = sample(numSeries(cl, "temperature"), R.a, R.a + N * STEP, N);
-      const open = (k) => (valve ? valve[k] != null && valve[k] >= (cfg.open_valve ?? 5)
+      const open = (k) => st[k] !== "off" && (valve ? valve[k] != null && valve[k] >= (cfg.open_valve ?? 5)
         : act ? act[k] === "heating" : st[k] === "heat" && cur[k] != null && tgt[k] != null && tgt[k] - cur[k] >= 0.3);
       const segs = [];
       for (let k = 0; k < N; k++) {
