@@ -468,7 +468,7 @@ class MgClimateDashboard extends HTMLElement {
       if (!r.climate || r.type) continue;
       const x = this._check(r), e = this._ep[r.name];
       if (x?.cond) this._ss[r.name] ??= now; else delete this._ss[r.name];
-      if (!x || x.k === "paused") { delete this._ep[r.name]; delete this._pg[r.name]; continue; }
+      if (!x || x.k === "paused" || x.k === "off") { delete this._ep[r.name]; delete this._pg[r.name]; continue; }
       const prev = this._pg[r.name]; this._pg[r.name] = x.gap;
       if (!e) { if (prev != null && prev < gapMin && x.gap >= gapMin) this._ep[r.name] = { t: now, tgt: x.tgt }; continue; }
       if (Math.abs(x.tgt - e.tgt) > 0.5) { delete this._ep[r.name]; continue; }
@@ -609,10 +609,15 @@ class MgClimateDashboard extends HTMLElement {
   _check(r) {
     if (!r.climate || r.type) return null;
     const c = this._st(r.climate);
-    if (!c || OFFLINE.includes(c.state) || c.state === "off") return null;
+    if (!c || OFFLINE.includes(c.state)) return null;
     const a = c.attributes;
     if (r.ac ?? (a.hvac_modes || []).includes("cool")) return null;
     const cur = Number(a.current_temperature), tgt = Number(a.temperature);
+    if (c.state === "off") {   // Thermostat aus (z. B. wegen Lüften): Raum bleibt in der Liste
+      const wOpen = (r.windows || []).map((w) => this._window(w)).find((w) => w.k === "open" || w.k === "tilt");
+      return { r, k: wOpen ? "paused" : "off", t: wOpen ? `Aus · Fenster ${wOpen.t} – pausiert` : "Aus", col: wOpen ? "#60a5fa" : "#8b91a1",
+        cur: a.current_temperature == null ? NaN : cur, tgt: a.temperature == null ? NaN : tgt, gap: NaN, v: NaN, cond: false };
+    }
     if (a.current_temperature == null || a.temperature == null || isNaN(cur) || isNaN(tgt)) return null;
     const cfg = this._config, v = this._valve(r, c), gap = tgt - cur;
     const win = (r.windows || []).some((w) => ["open", "tilt"].includes(this._window(w).k));
@@ -839,7 +844,7 @@ class MgClimateDashboard extends HTMLElement {
     const d = this._diagnose(rows);
     const list = rows.map((x) => {
       const open = this._open.has(x.r.name);
-      const meta = `Ist ${de(x.cur, 1)} · Soll ${de(x.tgt, 1)}${isNaN(x.v) ? "" : ` · Ventil ${Math.round(x.v)} %`}`;
+      const meta = `Ist ${isNaN(x.cur) ? "–" : de(x.cur, 1)} · Soll ${isNaN(x.tgt) ? "–" : de(x.tgt, 1)}${isNaN(x.v) ? "" : ` · Ventil ${Math.round(x.v)} %`}`;
       return `<button class="crow" style="--cc:${x.col}" data-act="rowtoggle" data-room="${esc(x.r.name)}"><span class="dot"></span><span class="cn">${esc(x.r.name)}</span><span class="cs">${esc(x.t)}</span><span class="cm">${meta}</span>${icon(open ? "mdi:chevron-up" : "mdi:chevron-down")}</button>` +
         (open ? `<div class="cwrap">${this._roomHist(x)}</div>` : "");
     }).join("");
