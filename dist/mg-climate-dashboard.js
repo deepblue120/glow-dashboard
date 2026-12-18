@@ -630,7 +630,11 @@ class MgClimateDashboard extends HTMLElement {
     if (win) { k = "paused"; t = "Fenster offen – pausiert"; col = "#60a5fa"; }
     else if (cond && mins >= cfg.short_minutes) { k = "short"; t = `Wärme kommt nicht an · seit ${fmtDur(mins)}`; col = "#f87171"; }
     else if (gap >= cfg.short_gap) { k = "warm"; t = (demand ? "Heizt auf" + (cond && mins >= 1 ? ` · seit ${fmtDur(mins)} unter Soll` : "") : "Unter Soll") + (!isNaN(v) ? ` · Ventil ${Math.round(v)} %` : ""); col = "#fb923c"; }
-    else { k = "ok"; t = "Soll erreicht"; col = "#34d399"; }
+    else {
+      k = "ok"; col = "#34d399";
+      // Thermostat meldet noch „heizt“, obwohl der Raum (fast) am Soll ist: nicht als „erreicht“ ausgeben
+      t = !demand ? "Soll erreicht" : gap >= 0.3 ? `Fast erreicht · heizt noch (−${de(gap, 1)} K)` : "Soll erreicht · Thermostat hält die Temperatur";
+    }
     return { r, k, t, col, cur, tgt, gap, v, cond };
   }
 
