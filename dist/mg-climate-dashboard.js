@@ -902,13 +902,15 @@ class MgClimateDashboard extends HTMLElement {
         if (c) { const l = cruns[cruns.length - 1]; if (l && l.c === c && a - l.b <= STEP) l.b = b; else cruns.push({ c, a, b }); }
         if (st[k] != null && winOpen(k)) { winMin += (b - a) / 60; if (open(k)) { const l = strip[strip.length - 1]; if (l && a - l[1] <= STEP) l[1] = b; else strip.push([a, b]); } }
       }
-      rows.push({ r, segs, cruns, strip, winMin, mins: segs.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, exact: !!valve || hasAct });
+      rows.push({ r, segs, cruns, strip, winMin, idle: segs.length ? cruns.filter((q) => q.c === "ok" || q.c === "wait").reduce((q, x) => q + Math.max(0, Math.min(x.b, segs[segs.length - 1][1]) - Math.max(x.a, segs[0][0])) / 60, 0) : 0, mins: segs.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, exact: !!valve || hasAct });
     }
     if (!rows.length) return wrapC('<div class="empty">Keine Verlaufsdaten</div>');
     const hend = (t) => (hp.mode === "day" && t >= R.b - 1 ? "24:00" : hhmm(t)), all = rows.flatMap((x) => x.segs), first = all.length ? Math.min(...all.map((x) => x[0])) : null, last = all.length ? Math.max(...all.map((x) => x[1])) : null;
     const longest = Math.max(0, ...all.map((x) => (x[1] - x[0]) / 60)), avgMin = rows.reduce((q, x) => q + x.mins, 0) / rows.length;
-    const tiles = this._stat("mdi:clock-start", "#fb923c", first ? hhmm(first) : "–", "Heizperiode ab") + this._stat("mdi:clock-end", "#fb923c", last ? hend(last) : "–", "Heizperiode bis") +
-      this._stat("mdi:timer-sand", "#f87171", first ? fmtDur((last - first) / 60) : "–", "Dauer von–bis") + this._stat("mdi:radiator", "#f87171", fmtDur(avgMin), "Ø offen je Raum") + this._stat("mdi:timeline-clock", "#60a5fa", longest ? fmtDur(longest) : "–", "Längste Phase");
+    const avgIdle = rows.reduce((q, x) => q + x.idle, 0) / rows.length;
+    const tiles = this._stat("mdi:clock-start", "#fb923c", first ? hhmm(first) : "–", "Erstes Öffnen") + this._stat("mdi:clock-end", "#fb923c", last ? hend(last) : "–", "Letztes Schließen") +
+      this._stat("mdi:arrow-expand-horizontal", "#8b91a1", first ? fmtDur((last - first) / 60) : "–", "Zeitspanne erste–letzte") + this._stat("mdi:radiator", "#fb923c", fmtDur(avgMin), "Ø geheizt je Raum") +
+      this._stat("mdi:pause-circle-outline", "#34d399", fmtDur(avgIdle), "Ø Leerlauf je Raum") + this._stat("mdi:timeline-clock", "#60a5fa", longest ? fmtDur(longest) : "–", "Längste Phase");
     // Zeitstrahl: pro Raum eine Zeile, Balken = Ventil offen
     const W = Math.max(360, Math.min(1100, (this.clientWidth || 700) - 90)), LBL = W < 520 ? 84 : 120, RW = 24, GAP = 8, T = 6, B = 22, H = T + rows.length * (RW + GAP) + B, pw = W - LBL - 10;
     const x = (t) => LBL + (t - R.a) / (R.b - R.a) * pw;
@@ -923,7 +925,7 @@ class MgClimateDashboard extends HTMLElement {
     if (tn < R.b && tn > R.a) g += `<line x1="${x(tn).toFixed(1)}" x2="${x(tn).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 3"/>`;
     const list = rows.map((row) => {
       const n = row.segs.length, f = row.segs[0], l = row.segs[n - 1];
-      return `<div class="crow" style="--cc:${row.mins ? "#fb923c" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(row.r.name)}</span><span class="cs">${row.mins ? fmtDur(row.mins) + " offen" : "nicht geöffnet"}</span><span class="cm">${n ? `${n} ${n === 1 ? "Phase" : "Phasen"} · ${hhmm(f[0])} – ${hend(l[1])}` : "–"}${row.winMin >= 1 ? ` · Fenster auf ${fmtDur(row.winMin)}` : ""}${row.exact ? "" : " · geschätzt"}</span></div>`;
+      return `<div class="crow" style="--cc:${row.mins ? "#fb923c" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(row.r.name)}</span><span class="cs">${row.mins ? fmtDur(row.mins) + " offen" : "nicht geöffnet"}${row.mins && row.idle >= 1 ? ` · ${fmtDur(row.idle)} Leerlauf` : ""}</span><span class="cm">${n ? `${n} ${n === 1 ? "Phase" : "Phasen"} · ${hhmm(f[0])} – ${hend(l[1])}` : "–"}${row.winMin >= 1 ? ` · Fenster auf ${fmtDur(row.winMin)}` : ""}${row.exact ? "" : " · geschätzt"}</span></div>`;
     }).join("");
     return wrapC(`<div class="tvals">${tiles}</div><div class="chist"><svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg></div>` +
       this._legend([{ c: VC.heat, t: "Heizt (Ventil offen)" }, { c: VC.ok, t: "Soll erreicht" }, { c: VC.win, t: "Fenster auf" }, { c: VC.wait, t: "Unter Soll, Ventil zu" }, { c: VC.off, t: "Thermostat aus" }]) +
