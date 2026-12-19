@@ -729,8 +729,9 @@ class MgClimateDashboard extends HTMLElement {
         add(st, "Brennwertnutzung", `Rücklauf lag in ${de(m.retHigh * 100, 0)} % der Brennerzeit über ${de(below, 0)} °C${st === "ok" ? " – meist im Brennwertbereich." : ", dann kondensiert die Therme kaum. Vorlauf/Heizkurve senken, hydraulischen Abgleich prüfen."}`);
       }
       if (!isNaN(m.spread)) {
-        const st = m.spread < 8 || m.spread > 25 ? "warn" : "ok";
-        add(st, "Spreizung", `Ø ${de(m.spread, 1)} K zwischen Vorlauf und Rücklauf${m.spread < 8 ? " – sehr klein: zu viel Umlauf oder zu hoher Rücklauf." : m.spread > 25 ? " – sehr groß: zu wenig Umlauf (Pumpe/Ventile)." : " – im üblichen Bereich (8–25 K)."}`);
+        const lowT = !isNaN(m.fAvg) && m.fAvg < 40;   // bei niedriger Vorlauftemperatur (Teillast, Flächenheizung) ist eine kleine Spreizung normal
+        const st = (m.spread < 8 && !lowT) || m.spread > 25 ? "warn" : "ok";
+        add(st, "Spreizung", `Ø ${de(m.spread, 1)} K zwischen Vorlauf und Rücklauf${m.spread < 8 ? (lowT ? ` – klein, aber bei Ø ${de(m.fAvg, 0)} °C Vorlauf (Teillast/Flächenheizung) normal.` : " – sehr klein: zu viel Umlauf oder zu hoher Rücklauf.") : m.spread > 25 ? " – sehr groß: zu wenig Umlauf (Pumpe/Ventile)." : " – im üblichen Bereich (8–25 K)."}`);
       }
       if (!isNaN(m.soll) && isFinite(m.fMax)) {
         const over = m.fMax - m.soll, st = over > 12 ? "bad" : over > 5 ? "warn" : "ok";
@@ -743,7 +744,7 @@ class MgClimateDashboard extends HTMLElement {
         add(st, "Heizkurve", `Ø Vorlauf ${de(m.fAvg, 1)} °C, Richtwert der Kurve ${de(m.curve, 2)} bei Ø ${de(m.outBurn, 1)} °C Außen: ca. ${de(exp, 0)} °C${d > 8 ? " – der Vorlauf liegt deutlich darüber: Kurve zu steil oder Warmwasser-Läufe." : d < -10 ? " – der Vorlauf liegt deutlich darunter: Teillast oder die Therme begrenzt." : "."}`);
       }
     }
-    if (m.hasDhw) add("ok", "Warmwasser", `${m.dhwN} ${m.dhwN === 1 ? "Lauf" : "Läufe"}, zusammen ${fmtDur(m.dhwMin || 0)}${isNaN(m.wNow) ? "" : `, Brauchwasser aktuell ${de(m.wNow, 1)} °C`}. Diese Läufe sind aus den Prüfungen oben herausgerechnet.`);
+    if (m.hasDhw) add("ok", "Warmwasser", `${m.dhwN} ${m.dhwN === 1 ? "Ladung" : "Ladungen"}, zusammen ${fmtDur(m.dhwMin || 0)}${isNaN(m.wNow) ? "" : `, Brauchwasser aktuell ${de(m.wNow, 1)} °C`}. Diese Zeiten sind aus den Prüfungen oben herausgerechnet.`);
     const worst = rows.some((r) => r.st === "bad") ? "bad" : rows.some((r) => r.st === "warn") ? "warn" : "ok";
     const C = { ok: "#34d399", warn: "#fb923c", bad: "#f87171" }, T = { ok: "arbeitet unauffällig", warn: "hat Auffälligkeiten", bad: "arbeitet nicht sinnvoll" };
     return `<div class="crow verdict" style="--cc:${C[worst]}"><span class="dot"></span><span class="cn">Therme-Check</span><span class="cs">Die Therme ${T[worst]}</span></div>` +
@@ -762,52 +763,61 @@ class MgClimateDashboard extends HTMLElement {
     if (!h) body = `<div class="empty">Lade Verlauf …</div>`;
     else {
       const allRuns = this._burnRuns(h[ids.p], this._config.burn_threshold, t0, t1);
-      // Warmwasser-Läufe erkennen: Brauchwassertemperatur steigt während (oder kurz nach) dem Brennerlauf
-      const wS = ids.w ? numSeries(h[ids.w]) : [];
-      const wAt = (tt) => { let v = null; for (const q of wS) { if (q[0] <= tt) v = q[1]; else break; } return v; };
-      const isDhw = (x) => {
-        const v0 = wAt(x[0]); if (v0 == null) return false;
-        let mx = -Infinity; for (const q of wS) if (q[0] >= x[0] && q[0] <= x[1] + 600) mx = Math.max(mx, q[1]);
-        return mx - v0 >= (t.dhw_rise ?? 1.5);
-      };
-      const hasDhw = wS.length > 0;
-      const dhwRuns = allRuns && hasDhw ? allRuns.filter(isDhw) : [], runs = allRuns && hasDhw ? allRuns.filter((x) => !isDhw(x)) : allRuns;
+      // Heizen und Warmwasser trennen: pro 5-Minuten-Abschnitt. Warmwasser = Brenner an und die Brauchwassertemperatur steigt gerade.
+      const wS = ids.w ? numSeries(h[ids.w]) : [], hasDhw = wS.length > 0;
+      const M = 288, STEP = (t1 - t0) / M, fs = sample(numSeries(h[ids.f]), t0, t1, M), rs = sample(numSeries(h[ids.r]), t0, t1, M), os = sample(numSeries(h[ids.o]), t0, t1, M);
+      const ws = hasDhw ? sample(wS, t0, t1, M) : [], rise = t.dhw_rise_step ?? 0.3;
+      const cls = [], inRun = (tt, runs2) => runs2.some((x) => tt >= x[0] && tt < x[1]);
+      for (let k = 0; k < M; k++) {
+        const mid = t0 + STEP * (k + 0.5);
+        if (!allRuns || !inRun(mid, allRuns)) { cls.push(null); continue; }
+        const up = (i, j) => ws[i] != null && ws[j] != null && ws[j] - ws[i] >= rise;
+        cls.push(hasDhw && (up(k, k + 1) || (k > 0 && up(k - 1, k))) ? "dhw" : "heat");
+      }
+      const spans = (c) => { const o = []; for (let k = 0; k < M; k++) if (cls[k] === c) { const a2 = t0 + STEP * k, b2 = a2 + STEP, l = o[o.length - 1]; if (l && Math.abs(a2 - l[1]) < 1) l[1] = b2; else o.push([a2, b2]); } return o; };
+      const heatSpans = spans("heat"), dhwSpans = spans("dhw");
+      // Läufe nach Mehrheit zuordnen (für „Starts“)
+      const heatRuns = [], dhwRuns = [];
+      for (const x of allRuns || []) {
+        let tot = 0, d = 0;
+        for (let k = 0; k < M; k++) { const mid = t0 + STEP * (k + 0.5); if (mid >= x[0] && mid < x[1] && cls[k]) { tot++; if (cls[k] === "dhw") d++; } }
+        (tot ? d * 2 > tot : false) ? dhwRuns.push(x) : heatRuns.push(x);
+      }
+      const runs = allRuns ? heatRuns : null;
       const N = 144, flow = sample(numSeries(h[ids.f]), t0, t1, N), ret = sample(numSeries(h[ids.r]), t0, t1, N), out = sample(numSeries(h[ids.o]), t0, t1, N);
       const lines = [
         ids.f && { pts: toPts(flow, t0, t1), color: "#f87171", w: 2 },
         ids.r && { pts: toPts(ret, t0, t1), color: "#fdba74", w: 2 },
         ids.o && { pts: toPts(out, t0, t1), color: "#f7b733", w: 1.5, dash: "4 3" },
+        hasDhw && { pts: toPts(sample(wS, t0, t1, N), t0, t1), color: "#93c5fd", w: 1.5 },
       ].filter(Boolean);
       const mean24 = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((p, q) => p + q, 0) / v.length : NaN; };
       let stats = "", notes = "";
-      if (runs) {
-        const mins = runs.reduce((a, x) => a + (x[1] - x[0]), 0) / 60, n = runs.length, avg = n ? mins / n : 0;
-        // Kennzahlen, solange der Brenner läuft (5-Minuten-Raster)
-        const M = 288, fs = sample(numSeries(h[ids.f]), t0, t1, M), rs = sample(numSeries(h[ids.r]), t0, t1, M), os = sample(numSeries(h[ids.o]), t0, t1, M);
+      if (allRuns) {
+        const n = heatRuns.length, mins = heatSpans.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, avg = n ? mins / n : 0;
         let fSum = 0, dSum = 0, fN = 0, dN = 0, hi = 0, rN = 0, oSum = 0, oN = 0, fMax = -Infinity;
-        for (let k = 0; k <= M; k++) {
-          const tt = t0 + (t1 - t0) * k / M;
-          if (!runs.some((x) => tt >= x[0] && tt <= x[1])) continue;
+        for (let k = 0; k < M; k++) {
+          if (cls[k] !== "heat") continue;   // nur Heizbetrieb
           if (fs[k] != null) { fSum += fs[k]; fN++; fMax = Math.max(fMax, fs[k]); if (rs[k] != null) { dSum += fs[k] - rs[k]; dN++; } }
           if (rs[k] != null) { rN++; if (rs[k] > (t.condense_below ?? 55)) hi++; }
           if (os[k] != null) { oSum += os[k]; oN++; }
         }
         const spread = dN ? dSum / dN : NaN;
-        const dMin = dhwRuns.reduce((a, x) => a + (x[1] - x[0]), 0) / 60, wNow = this._num(ids.w);
+        const dMin = dhwSpans.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, wNow = this._num(ids.w);
         stats = this._stat("mdi:fire", "#f87171", fmtDur(mins), hasDhw ? "Heizbetrieb 24 h" : "Brenner 24 h") + this._stat("mdi:restart", "#fb923c", String(n), "Starts") +
           this._stat("mdi:timer-outline", "#60a5fa", n ? fmtDur(avg) : "–", "Ø Laufzeit") +
-          this._stat("mdi:thermometer-chevron-up", "#f87171", fN ? `${de(fSum / fN, 1)}<small>°</small>` : "–", "Ø Vorlauf (brennt)") +
-          this._stat("mdi:swap-vertical", "#34d399", dN ? `${de(spread, 1)}<small>K</small>` : "–", "Spreizung (brennt)") +
-          (hasDhw ? this._stat("mdi:water-boiler", "#60a5fa", `${fmtDur(dMin)}`, `Warmwasser (${dhwRuns.length} ${dhwRuns.length === 1 ? "Lauf" : "Läufe"})`) + this._stat("mdi:water-thermometer", "#60a5fa", isNaN(wNow) ? "–" : `${de(wNow, 1)}<small>°</small>`, "Brauchwasser jetzt") : "");
+          this._stat("mdi:thermometer-chevron-up", "#f87171", fN ? `${de(fSum / fN, 1)}<small>°</small>` : "–", "Ø Vorlauf (Heizen)") +
+          this._stat("mdi:swap-vertical", "#34d399", dN ? `${de(spread, 1)}<small>K</small>` : "–", "Spreizung (Heizen)") +
+          (hasDhw ? this._stat("mdi:water-boiler", "#60a5fa", `${fmtDur(dMin)}`, `Warmwasser (${dhwSpans.length} ${dhwSpans.length === 1 ? "Ladung" : "Ladungen"})`) + this._stat("mdi:water-thermometer", "#60a5fa", isNaN(wNow) ? "–" : `${de(wNow, 1)}<small>°</small>`, "Brauchwasser jetzt") : "");
         notes += this._thermeVerdict({ n, avg, fAvg: fN ? fSum / fN : NaN, fMax, spread, retHigh: rN ? hi / rN : NaN, rN, outBurn: oN ? oSum / oN : NaN,
-          outDay: mean24(os), soll: this._num(this._tid("soll")), curve: this._num(this._tid("curve")), winter: this._st(t.winter)?.state === "on", hasDhw, dhwN: dhwRuns.length, dhwMin: dMin, wNow });
+          outDay: mean24(os), soll: this._num(this._tid("soll")), curve: this._num(this._tid("curve")), winter: this._st(t.winter)?.state === "on", hasDhw, dhwN: dhwSpans.length, dhwMin: dMin, wNow });
       }
       // live: Brenner läuft, aber alle bekannten Ventile sind (fast) zu
       const valves = this._rooms().map((r) => this._valve(r, this._st(r.climate))).filter((v) => !isNaN(v));
       if (on && valves.length >= 2 && valves.every((v) => v < 20)) notes += `<div class="note bad"><b>Jetzt:</b> Der Brenner läuft, obwohl alle ${valves.length} bekannten Ventile (fast) zu sind.</div>`;
       body = (stats ? `<div class="tvals">${stats}</div>` : "") + notes +
-        `<div class="chist">${this._svg({ t0, t1, lines, shade: [...(runs || []).map((x) => [x[0], x[1], "#f87171"]), ...dhwRuns.map((x) => [x[0], x[1], "#60a5fa"])], unit: "°C" })}</div>` +
-        this._legend([{ c: "#f87171", t: "Vorlauf" }, { c: "#fdba74", t: "Rücklauf" }, { c: "#f7b733", t: "Außen" }, { c: "#f87171", t: hasDhw ? "Heizbetrieb (Hintergrund)" : "Brenner läuft (Hintergrund)" }, ...(hasDhw ? [{ c: "#60a5fa", t: "Warmwasser (Hintergrund)" }] : [])]);
+        `<div class="chist">${this._svg({ t0, t1, lines, shade: [...heatSpans.map((x) => [x[0], x[1], "#f87171"]), ...dhwSpans.map((x) => [x[0], x[1], "#60a5fa"])], unit: "°C" })}</div>` +
+        this._legend([{ c: "#f87171", t: "Vorlauf" }, { c: "#fdba74", t: "Rücklauf" }, { c: "#f7b733", t: "Außen" }, ...(hasDhw ? [{ c: "#93c5fd", t: "Brauchwasser" }] : []), { c: "#f87171", t: hasDhw ? "Heizbetrieb (Hintergrund)" : "Brenner läuft (Hintergrund)" }, ...(hasDhw ? [{ c: "#60a5fa", t: "Warmwasser (Hintergrund)" }] : [])]);
     }
     return this._sec("Zentralheizung", "mdi:gas-burner", `<div class="rt ana ${on ? "burn" : ""}">
       <div class="rtop"><span class="rico">${icon(on ? "mdi:fire" : "mdi:gas-burner")}</span>
@@ -902,7 +912,8 @@ class MgClimateDashboard extends HTMLElement {
         if (c) { const l = cruns[cruns.length - 1]; if (l && l.c === c && a - l.b <= STEP) l.b = b; else cruns.push({ c, a, b }); }
         if (st[k] != null && winOpen(k)) { winMin += (b - a) / 60; if (open(k)) { const l = strip[strip.length - 1]; if (l && a - l[1] <= STEP) l[1] = b; else strip.push([a, b]); } }
       }
-      rows.push({ r, segs, cruns, strip, winMin, idle: segs.length ? cruns.filter((q) => q.c === "ok" || q.c === "wait").reduce((q, x) => q + Math.max(0, Math.min(x.b, segs[segs.length - 1][1]) - Math.max(x.a, segs[0][0])) / 60, 0) : 0, mins: segs.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, exact: !!valve || hasAct });
+      const inSpan = (c) => (segs.length ? cruns.filter((q) => q.c === c).reduce((q, x) => q + Math.max(0, Math.min(x.b, segs[segs.length - 1][1]) - Math.max(x.a, segs[0][0])) / 60, 0) : 0);
+      rows.push({ r, segs, cruns, strip, winMin, idle: inSpan("ok"), wait: inSpan("wait"), mins: segs.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, exact: !!valve || hasAct });
     }
     if (!rows.length) return wrapC('<div class="empty">Keine Verlaufsdaten</div>');
     const hend = (t) => (hp.mode === "day" && t >= R.b - 1 ? "24:00" : hhmm(t)), all = rows.flatMap((x) => x.segs), first = all.length ? Math.min(...all.map((x) => x[0])) : null, last = all.length ? Math.max(...all.map((x) => x[1])) : null;
@@ -925,7 +936,7 @@ class MgClimateDashboard extends HTMLElement {
     if (tn < R.b && tn > R.a) g += `<line x1="${x(tn).toFixed(1)}" x2="${x(tn).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 3"/>`;
     const list = rows.map((row) => {
       const n = row.segs.length, f = row.segs[0], l = row.segs[n - 1];
-      return `<div class="crow" style="--cc:${row.mins ? "#fb923c" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(row.r.name)}</span><span class="cs">${row.mins ? fmtDur(row.mins) + " offen" : "nicht geöffnet"}${row.mins && row.idle >= 1 ? ` · ${fmtDur(row.idle)} Leerlauf` : ""}</span><span class="cm">${n ? `${n} ${n === 1 ? "Phase" : "Phasen"} · ${hhmm(f[0])} – ${hend(l[1])}` : "–"}${row.winMin >= 1 ? ` · Fenster auf ${fmtDur(row.winMin)}` : ""}${row.exact ? "" : " · geschätzt"}</span></div>`;
+      return `<div class="crow" style="--cc:${row.mins ? "#fb923c" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(row.r.name)}</span><span class="cs">${row.mins ? `<span style="color:${VC.heat}">${fmtDur(row.mins)} offen</span>` : `<span style="color:${VC.off}">nicht geöffnet</span>`}${row.mins && row.idle >= 1 ? ` · <span style="color:${VC.ok}">${fmtDur(row.idle)} Leerlauf</span>` : ""}${row.mins && row.wait >= 1 ? ` · <span style="color:${VC.wait}">${fmtDur(row.wait)} unter Soll, Ventil zu</span>` : ""}</span><span class="cm">${n ? `${n} ${n === 1 ? "Phase" : "Phasen"} · ${hhmm(f[0])} – ${hend(l[1])}` : "–"}${row.winMin >= 1 ? ` · <span style="color:${VC.win}">Fenster auf ${fmtDur(row.winMin)}</span>` : ""}${row.exact ? "" : " · geschätzt"}</span></div>`;
     }).join("");
     return wrapC(`<div class="tvals">${tiles}</div><div class="chist"><svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg></div>` +
       this._legend([{ c: VC.heat, t: "Heizt (Ventil offen)" }, { c: VC.ok, t: "Soll erreicht" }, { c: VC.win, t: "Fenster auf" }, { c: VC.wait, t: "Unter Soll, Ventil zu" }, { c: VC.off, t: "Thermostat aus" }]) +
