@@ -865,9 +865,10 @@ class MgClimateDashboard extends HTMLElement {
     const ctrl = this._hCtrl(R, hp, "vp", [["24h", "24 h"], ["day", "Tag"]]);
     const wrapC = (inner) => this._sec("Heizzeiten der Heizkörper", "mdi:radiator", `<div class="rt ana">${ctrl}${inner}</div>`);
     if (!rooms.length) return wrapC('<div class="empty">Keine Heizungsräume.</div>');
-    const ids = rooms.flatMap((r) => [r.climate, r.valve]).filter(Boolean);
+    const ids = rooms.flatMap((r) => [r.climate, r.valve, ...(r.windows || []).flatMap((w) => [w.contact, w.tilt])]).filter(Boolean);
     const h = this._hist(`valve:${hp.mode}:${R.a}`, ids, 0, true, { t0: R.a, t1: lim }, R.b < tn ? 3600e3 : 300e3);
     if (!h) return wrapC('<div class="empty">Lade Verlauf …</div>');
+    const VC = { heat: "#fb923c", ok: "#34d399", win: "#60a5fa", wait: "#eab308", off: "#6b7280" };
     const STEP = 300, N = Math.max(1, Math.ceil((lim - R.a) / STEP)), rows = [];
     for (const r of rooms) {
       const cl = h[r.climate]; if (!cl?.length) continue;
@@ -885,7 +886,23 @@ class MgClimateDashboard extends HTMLElement {
         const a = R.a + k * STEP, b = Math.min(a + STEP, lim), l = segs[segs.length - 1];
         if (l && a - l[1] <= STEP) l[1] = b; else segs.push([a, b]);
       }
-      rows.push({ r, segs, mins: segs.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, exact: !!valve || hasAct });
+      // Warum heizt es (nicht)? heizt / Fenster auf / aus / Soll erreicht / unter Soll ohne Heizen
+      const wins = (r.windows || []).map((w) => ({ c: h[w.contact]?.length ? sample(strSeries(h[w.contact]), R.a, R.a + N * STEP, N) : null, t: w.tilt && h[w.tilt]?.length ? sample(numSeries(h[w.tilt]), R.a, R.a + N * STEP, N) : null }));
+      const winOpen = (k) => wins.some((w) => w.c?.[k] === "on" || (w.t?.[k] != null && w.t[k] > cfg.tilt_threshold));
+      const catAt = (k) => {
+        if (st[k] == null) return null;
+        if (open(k)) return "heat";
+        if (winOpen(k)) return "win";
+        if (st[k] === "off") return "off";
+        return cur[k] != null && tgt[k] != null && tgt[k] - cur[k] > 0.5 ? "wait" : "ok";
+      };
+      const cruns = [], strip = []; let winMin = 0;
+      for (let k = 0; k < N; k++) {
+        const a = R.a + k * STEP, b = Math.min(a + STEP, lim), c = catAt(k);
+        if (c) { const l = cruns[cruns.length - 1]; if (l && l.c === c && a - l.b <= STEP) l.b = b; else cruns.push({ c, a, b }); }
+        if (st[k] != null && winOpen(k)) { winMin += (b - a) / 60; if (open(k)) { const l = strip[strip.length - 1]; if (l && a - l[1] <= STEP) l[1] = b; else strip.push([a, b]); } }
+      }
+      rows.push({ r, segs, cruns, strip, winMin, mins: segs.reduce((q, x) => q + (x[1] - x[0]), 0) / 60, exact: !!valve || hasAct });
     }
     if (!rows.length) return wrapC('<div class="empty">Keine Verlaufsdaten</div>');
     const hend = (t) => (hp.mode === "day" && t >= R.b - 1 ? "24:00" : hhmm(t)), all = rows.flatMap((x) => x.segs), first = all.length ? Math.min(...all.map((x) => x[0])) : null, last = all.length ? Math.max(...all.map((x) => x[1])) : null;
@@ -900,15 +917,17 @@ class MgClimateDashboard extends HTMLElement {
     rows.forEach((row, i) => {
       const y0 = T + i * (RW + GAP);
       g += `<text class="rl" x="${LBL - 8}" y="${y0 + RW / 2 + 4}" text-anchor="end">${esc(row.r.name.length > 14 ? row.r.name.slice(0, 13) + "…" : row.r.name)}</text><rect x="${LBL}" y="${y0}" width="${pw}" height="${RW}" rx="6" fill="rgba(255,255,255,.035)"/>`;
-      for (const [a, b] of row.segs) g += `<rect x="${x(a).toFixed(1)}" y="${y0 + 2}" width="${Math.max(2, x(b) - x(a)).toFixed(1)}" height="${RW - 4}" rx="4" fill="#fb923c" opacity=".9"/>`;
+      for (const q of row.cruns) g += `<rect x="${x(q.a).toFixed(1)}" y="${y0 + 2}" width="${Math.max(2, x(q.b) - x(q.a)).toFixed(1)}" height="${RW - 4}" rx="4" fill="${VC[q.c]}" opacity="${q.c === "ok" ? ".55" : ".9"}"/>`;
+      for (const [a, b] of row.strip) g += `<rect x="${x(a).toFixed(1)}" y="${y0 + RW - 7}" width="${Math.max(2, x(b) - x(a)).toFixed(1)}" height="5" rx="2" fill="${VC.win}"/>`;
     });
     if (tn < R.b && tn > R.a) g += `<line x1="${x(tn).toFixed(1)}" x2="${x(tn).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 3"/>`;
     const list = rows.map((row) => {
       const n = row.segs.length, f = row.segs[0], l = row.segs[n - 1];
-      return `<div class="crow" style="--cc:${row.mins ? "#fb923c" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(row.r.name)}</span><span class="cs">${row.mins ? fmtDur(row.mins) + " offen" : "nicht geöffnet"}</span><span class="cm">${n ? `${n} ${n === 1 ? "Phase" : "Phasen"} · ${hhmm(f[0])} – ${hend(l[1])}` : "–"}${row.exact ? "" : " · geschätzt"}</span></div>`;
+      return `<div class="crow" style="--cc:${row.mins ? "#fb923c" : "#8b91a1"}"><span class="dot"></span><span class="cn">${esc(row.r.name)}</span><span class="cs">${row.mins ? fmtDur(row.mins) + " offen" : "nicht geöffnet"}</span><span class="cm">${n ? `${n} ${n === 1 ? "Phase" : "Phasen"} · ${hhmm(f[0])} – ${hend(l[1])}` : "–"}${row.winMin >= 1 ? ` · Fenster auf ${fmtDur(row.winMin)}` : ""}${row.exact ? "" : " · geschätzt"}</span></div>`;
     }).join("");
     return wrapC(`<div class="tvals">${tiles}</div><div class="chist"><svg class="chart" viewBox="0 0 ${W} ${H}" role="img">${g}</svg></div>` +
-      `<div class="note">„Offen“ heißt: Ventilstellung ≥ ${de(cfg.open_valve ?? 5, 0)} %. Ohne Ventilwert gilt „Thermostat meldet heizt“ als offen. Die gestrichelte Linie ist die aktuelle Uhrzeit.</div><div class="cwrap">${list}</div>`);
+      this._legend([{ c: VC.heat, t: "Heizt (Ventil offen)" }, { c: VC.ok, t: "Soll erreicht" }, { c: VC.win, t: "Fenster auf" }, { c: VC.wait, t: "Unter Soll, Ventil zu" }, { c: VC.off, t: "Thermostat aus" }]) +
+      `<div class="note">„Heizt“ heißt: Ventilstellung ≥ ${de(cfg.open_valve ?? 5, 0)} %, ohne Ventilwert meldet das Thermostat „heizt“. Ein blauer Streifen unten am orangen Balken bedeutet: Es wurde geheizt, während ein Fenster offen war. Die gestrichelte Linie ist die aktuelle Uhrzeit.</div><div class="cwrap">${list}</div>`);
   }
 
   /* ---------- Analyse: Haus-Temperaturverlauf (volle Stunden, Zeitraum wählbar) ---------- */
