@@ -1,12 +1,12 @@
 /*
  * mg-car-dashboard.js
  * Ablage:    /config/www/glow-dashboard/mg-car-dashboard.js
- * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=71  (Typ: JavaScript)
+ * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=72  (Typ: JavaScript)
  * YAML:      type: custom:mg-car-dashboard
  */
 
 window.customCards = window.customCards || [];
-const VERSION = "4.0.11";
+const VERSION = "4.0.12";
 // merkt sich den letzten Wechsel der Adresse (auch wenn die Karte dabei aus- und neu eingehängt wird, z. B. durch Detailfenster)
 const NAV = (window.__glowCarNav = window.__glowCarNav || (() => {
   const n = { cur: location.pathname, t: 0 };
@@ -728,6 +728,9 @@ class MgCarDashboard extends HTMLElement {
       return `${same ? T("heute") : tom ? T("morgen") : WD[d.getDay()]} ${uhr(`${pad(d.getHours())}:${pad(d.getMinutes())}`)}`; };
     const Q = { profil: N("laut Profil"), entitaet: N("laut Abfahrts-Entität"), fallback: N("Standard-Abfahrtszeit") };
     const frist = tm(ma.abfahrt_frist), quelle = Q[ma.frist_quelle] ? T(Q[ma.frist_quelle]) : "";
+    // Abfahrt erst an einem späteren Kalendertag (abends, ev_assistant ab 0.99.93): „für morgen“ statt „für heute“ (#68)
+    const fd = ma.abfahrt_frist ? new Date(ma.abfahrt_frist) : null, now = new Date();
+    const spaeter = !!fd && !isNaN(fd) && new Date(fd.getFullYear(), fd.getMonth(), fd.getDate()) > new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const sofort = typeof ma.sofort_km === "number" ? `${de(this._roundKm(ma.sofort_km), 0)} km` : typeof ma.sofort_kwh === "number" ? `${de(ma.sofort_kwh, 1)} kWh` : null;
     // „volle Leistung“ (frist, sofort_zu_langsam): ev_assistant stellt den Modus auch ohne Stecker schon ein – dann
     // lädt das Auto erst nach dem Anstecken (#59)
@@ -736,10 +739,11 @@ class MgCarDashboard extends HTMLElement {
     const S = {
       nicht_noetig: ["mdi:check-circle-outline", "ok", T("Kein Nachladen nötig"), T("Der Akku reicht bis zur Abfahrt.")],
       sanft: ["mdi:leaf", "ok", T("Lädt sanft mit Mindestleistung"), frist ? T("Reicht so bis zur Abfahrt {t}.", { t: frist }) : ""],
-      sofort_sanft: ["mdi:leaf", "ok", T("Lädt sanft für heute"), sofort ? T("{v} für die heutigen Fahrten.", { v: sofort }) : ""],
+      sofort_sanft: spaeter ? ["mdi:leaf", "ok", T("Lädt sanft für morgen"), sofort ? T("{v} Reserve bis zur Abfahrt.", { v: sofort }) : ""]
+        : ["mdi:leaf", "ok", T("Lädt sanft für heute"), sofort ? T("{v} für die heutigen Fahrten.", { v: sofort }) : ""],
       wartet_auf_sonnenuntergang: ["mdi:weather-sunset-down", "wait", T("Wartet auf den Sonnenuntergang"), tm(ma.nachladen_ab) ? T("Nachladen ab {t}.", { t: tm(ma.nachladen_ab) }) : ""],
       frist: [...full, frist ? T("Sonst reicht es nicht bis zur Abfahrt {t}.", { t: frist }) : ""],
-      sofort_zu_langsam: [...full, sofort ? T("Sanft wäre zu langsam für die heutigen Fahrten ({v}).", { v: sofort }) : ""],
+      sofort_zu_langsam: [...full, !sofort ? "" : spaeter ? T("Sanft wäre zu langsam für die Fahrten morgen ({v}).", { v: sofort }) : T("Sanft wäre zu langsam für die heutigen Fahrten ({v}).", { v: sofort })],
     }[st] || ["mdi:information-outline", "", esc(st), ma.nachladen_grund ? esc(ma.nachladen_grund) : ""];
     const meta = [frist && st !== "sanft" && st !== "frist" ? T("Abfahrt {t}", { t: frist }) : "", quelle].filter(Boolean).join(" · ");
     return `<div class="mnl ${S[1]}" title="${esc(T("Sanftes Nachladen"))}">${icon(S[0])}<span><b>${S[2]}</b><small>${[S[3].replace(/\.$/, ""), meta].filter(Boolean).join(" · ")}</small></span></div>`;
@@ -5091,6 +5095,9 @@ const I18N = {
     "Lädt sanft mit Mindestleistung": "Gentle charging at minimum power",
     "Reicht so bis zur Abfahrt {t}.": "Enough by departure {t}.",
     "Lädt sanft für heute": "Gentle charging for today",
+    "Lädt sanft für morgen": "Gentle charging for tomorrow",
+    "{v} Reserve bis zur Abfahrt.": "{v} reserve until departure.",
+    "Sanft wäre zu langsam für die Fahrten morgen ({v}).": "Gentle charging would be too slow for tomorrow's trips ({v}).",
     "{v} für die heutigen Fahrten.": "{v} for today's trips.",
     "Wartet auf den Sonnenuntergang": "Waiting for sunset",
     "Nachladen ab {t}.": "Top-up from {t}.",
