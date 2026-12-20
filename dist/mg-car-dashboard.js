@@ -1,12 +1,12 @@
 /*
  * mg-car-dashboard.js
  * Ablage:    /config/www/glow-dashboard/mg-car-dashboard.js
- * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=73  (Typ: JavaScript)
+ * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=74  (Typ: JavaScript)
  * YAML:      type: custom:mg-car-dashboard
  */
 
 window.customCards = window.customCards || [];
-const VERSION = "4.0.13";
+const VERSION = "4.0.14";
 // merkt sich den letzten Wechsel der Adresse (auch wenn die Karte dabei aus- und neu eingehängt wird, z. B. durch Detailfenster)
 const NAV = (window.__glowCarNav = window.__glowCarNav || (() => {
   const n = { cur: location.pathname, t: 0 };
@@ -1969,7 +1969,14 @@ class MgCarDashboard extends HTMLElement {
       const ks = ["<0°C", "0-10°C", "10-20°C", ">20°C"].filter((x) => B[x] !== undefined || F[x]), mx = Math.max(0.1, ...ks.filter(has).map((x) => B[x]));
       const cnt = (x) => { const f = F[x]; if (!f) return ""; const n = Number(f.fahrten) || 0, km = Number(f.km);
         return `<span class="pbn">${n === 1 ? T("1 Fahrt") : T("{n} Fahrten", { n })}${Number.isFinite(km) ? `<br>${de(Math.round(km), 0)} km` : ""}</span>`; };
-      body = ks.length ? `<div class="pbands${Object.keys(F).length ? " cnt" : ""}">${ks.map((x) => `<div class="${[x === A.R.temperaturband_aktuell && "cur", !has(x) && "few"].filter(Boolean).join(" ")}"${has(x) ? "" : ` title="${T("Noch zu wenige Fahrten (mind. 3) für einen Durchschnitt")}"`}><em>${has(x) ? de(B[x], 1) : "–"}</em><i style="height:${has(x) ? (B[x] / mx) * 100 : 6}%"></i><small>${esc(x)}</small>${cnt(x)}</div>`).join("")}</div>
+      // Durchschnitt gesamt: nach km gewichtet über die Bänder mit Wert, sonst Ø-Verbrauch von ev_assistant
+      const wk = ks.filter((x) => has(x) && Number(F[x]?.km) > 0), sk = wk.reduce((s, x) => s + Number(F[x].km), 0);
+      const ma = this._ea("evcc_mode_control")?.attributes || {};
+      const avg = sk > 0 ? wk.reduce((s, x) => s + B[x] * Number(F[x].km), 0) / sk : Number(ma.verbrauch_kwh_100km) > 0 ? Number(ma.verbrauch_kwh_100km) : null;
+      const top = Math.max(mx, avg || 0), h = (v) => (v / top) * 85;   // oben Platz für die Zahl
+      const line = (i) => (avg != null ? `<b class="pavg"${i === ks.length - 1 ? ` data-l="Ø ${de(avg, 1)}"` : ""} style="bottom:${h(avg)}%"></b>` : "");
+      body = ks.length ? `<div class="pbands ptemp">${ks.map((x, i) => `<div class="${[x === A.R.temperaturband_aktuell && "cur", !has(x) && "few"].filter(Boolean).join(" ")}"${has(x) ? "" : ` title="${T("Noch zu wenige Fahrten (mind. 3) für einen Durchschnitt")}"`}><span class="pbw"><i style="height:${has(x) ? h(B[x]) : 4}%"></i><em style="bottom:${has(x) ? h(B[x]) : 4}%">${has(x) ? de(B[x], 1) : "–"}</em>${line(i)}</span><small>${esc(x)}</small>${cnt(x)}</div>`).join("")}</div>
+          ${avg != null ? `<div class="pnote">${T("Gestrichelt: Ø {v} kWh/100 km über alle Temperaturen.", { v: de(avg, 1) })}</div>` : ""}
           ${ks.some((x) => !has(x)) ? `<div class="pnote">${T("Grau: noch zu wenige Fahrten (mind. 3) für einen Durchschnitt.")}</div>` : ""}`
         : `<div class="empty">${T("Noch keine Außentemperatur konfiguriert oder zu wenige Fahrten je Temperaturband.")}</div>`;
     } else if (k === "bat") {
@@ -4406,7 +4413,12 @@ input[type=date],input[type=datetime-local],input[type=month]{cursor:pointer;car
 .pbands i{display:block;width:100%;border-radius:10px 10px 4px 4px;background:rgba(56,189,248,.55)}
 .pbands .cur i{background:var(--green);box-shadow:0 0 14px rgba(52,211,153,.45)}.pbands .cur small{color:var(--green)}
 .pbands em{font-style:normal;font-weight:700}.pbands small{font-size:12px;color:var(--dim);font-weight:600}
-.pbands.cnt{height:250px}.pbands .pbn{font-size:11px;color:var(--muted);text-align:center;line-height:1.25;margin-top:-3px}
+.pbands.ptemp{height:auto;align-items:stretch}.ptemp > div{height:auto;justify-content:flex-start}
+.ptemp .pbw{position:relative;display:block;width:100%;height:200px}
+.ptemp .pbw i{position:absolute;left:0;right:0;bottom:0}
+.ptemp .pbw em{position:absolute;left:0;right:0;text-align:center;margin-bottom:6px;z-index:2;pointer-events:none;text-shadow:0 0 4px #111418,0 0 8px #111418,0 0 12px #111418}
+.pavg{position:absolute;left:-7px;right:-7px;border-top:2px dashed rgba(255,255,255,.55);z-index:1;pointer-events:none}
+.pavg[data-l]::after{content:attr(data-l);position:absolute;right:7px;bottom:3px;font-size:11px;font-weight:700;color:rgba(255,255,255,.8);background:var(--bg2,#14171c);padding:0 4px;border-radius:4px}.pbands .pbn{font-size:11px;color:var(--muted);text-align:center;line-height:1.25;margin-top:-3px}
 .pbands .few i{background:repeating-linear-gradient(135deg,rgba(148,163,184,.35) 0 4px,rgba(148,163,184,.12) 4px 8px)}.pbands .few em{color:var(--muted)}
 .panb{display:flex;flex-direction:column;gap:8px}.panb > div{padding:10px 14px;border-radius:14px;background:var(--tile);border:1px solid var(--tileb)}
 .panb p{margin:0 0 6px;display:flex;gap:10px;font-size:14px}.panb p span{margin-left:auto;color:var(--muted);font-size:12.5px}
@@ -5073,6 +5085,7 @@ const I18N = {
     "Ladeplan konnte nicht gesetzt werden:": "Charge plan could not be set:",
     "Sonderfahrt": "Special trip",
     "1 Fahrt": "1 trip",
+    "Gestrichelt: Ø {v} kWh/100 km über alle Temperaturen.": "Dashed: avg. {v} kWh/100 km across all temperatures.",
     "Noch zu wenige Fahrten (mind. 3) für einen Durchschnitt": "Not enough trips yet (min. 3) for an average",
     "Grau: noch zu wenige Fahrten (mind. 3) für einen Durchschnitt.": "Grey: not enough trips yet (min. 3) for an average.",
     "Ziel-SoC": "Target SoC",
