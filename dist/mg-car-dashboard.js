@@ -1,12 +1,12 @@
 /*
  * mg-car-dashboard.js
  * Ablage:    /config/www/glow-dashboard/mg-car-dashboard.js
- * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=72  (Typ: JavaScript)
+ * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=73  (Typ: JavaScript)
  * YAML:      type: custom:mg-car-dashboard
  */
 
 window.customCards = window.customCards || [];
-const VERSION = "4.0.12";
+const VERSION = "4.0.13";
 // merkt sich den letzten Wechsel der Adresse (auch wenn die Karte dabei aus- und neu eingehängt wird, z. B. durch Detailfenster)
 const NAV = (window.__glowCarNav = window.__glowCarNav || (() => {
   const n = { cur: location.pathname, t: 0 };
@@ -1963,8 +1963,14 @@ class MgCarDashboard extends HTMLElement {
     let title = "", sub = "", body = "";
     if (k === "temp") {
       title = T("Verbrauch nach Temperatur"); sub = T("Ø kWh/100 km je Temperaturband (mind. 3 Fahrten)");
-      const B = A.R.verbrauch_nach_temperatur || {}, ks = ["<0°C", "0-10°C", "10-20°C", ">20°C"].filter((x) => B[x] !== undefined), mx = Math.max(0.1, ...ks.map((x) => B[x]));
-      body = ks.length ? `<div class="pbands">${ks.map((x) => `<div class="${x === A.R.temperaturband_aktuell ? "cur" : ""}"><em>${de(B[x], 1)}</em><i style="height:${(B[x] / mx) * 100}%"></i><small>${esc(x)}</small></div>`).join("")}</div>`
+      // fahrten_nach_temperatur (ev_assistant ab 1.1.0): Fahrten und km je Band, auch Bänder unter der Mindestzahl (ev_assistant#121)
+      const B = A.R.verbrauch_nach_temperatur || {}, F = A.R.fahrten_nach_temperatur && typeof A.R.fahrten_nach_temperatur === "object" ? A.R.fahrten_nach_temperatur : {};
+      const has = (x) => typeof B[x] === "number";
+      const ks = ["<0°C", "0-10°C", "10-20°C", ">20°C"].filter((x) => B[x] !== undefined || F[x]), mx = Math.max(0.1, ...ks.filter(has).map((x) => B[x]));
+      const cnt = (x) => { const f = F[x]; if (!f) return ""; const n = Number(f.fahrten) || 0, km = Number(f.km);
+        return `<span class="pbn">${n === 1 ? T("1 Fahrt") : T("{n} Fahrten", { n })}${Number.isFinite(km) ? `<br>${de(Math.round(km), 0)} km` : ""}</span>`; };
+      body = ks.length ? `<div class="pbands${Object.keys(F).length ? " cnt" : ""}">${ks.map((x) => `<div class="${[x === A.R.temperaturband_aktuell && "cur", !has(x) && "few"].filter(Boolean).join(" ")}"${has(x) ? "" : ` title="${T("Noch zu wenige Fahrten (mind. 3) für einen Durchschnitt")}"`}><em>${has(x) ? de(B[x], 1) : "–"}</em><i style="height:${has(x) ? (B[x] / mx) * 100 : 6}%"></i><small>${esc(x)}</small>${cnt(x)}</div>`).join("")}</div>
+          ${ks.some((x) => !has(x)) ? `<div class="pnote">${T("Grau: noch zu wenige Fahrten (mind. 3) für einen Durchschnitt.")}</div>` : ""}`
         : `<div class="empty">${T("Noch keine Außentemperatur konfiguriert oder zu wenige Fahrten je Temperaturband.")}</div>`;
     } else if (k === "bat") {
       title = T("Batterie"); sub = T("Geschätzte Kapazität und Vollzyklen");
@@ -4400,6 +4406,8 @@ input[type=date],input[type=datetime-local],input[type=month]{cursor:pointer;car
 .pbands i{display:block;width:100%;border-radius:10px 10px 4px 4px;background:rgba(56,189,248,.55)}
 .pbands .cur i{background:var(--green);box-shadow:0 0 14px rgba(52,211,153,.45)}.pbands .cur small{color:var(--green)}
 .pbands em{font-style:normal;font-weight:700}.pbands small{font-size:12px;color:var(--dim);font-weight:600}
+.pbands.cnt{height:250px}.pbands .pbn{font-size:11px;color:var(--muted);text-align:center;line-height:1.25;margin-top:-3px}
+.pbands .few i{background:repeating-linear-gradient(135deg,rgba(148,163,184,.35) 0 4px,rgba(148,163,184,.12) 4px 8px)}.pbands .few em{color:var(--muted)}
 .panb{display:flex;flex-direction:column;gap:8px}.panb > div{padding:10px 14px;border-radius:14px;background:var(--tile);border:1px solid var(--tileb)}
 .panb p{margin:0 0 6px;display:flex;gap:10px;font-size:14px}.panb p span{margin-left:auto;color:var(--muted);font-size:12.5px}
 .panb i{display:block;height:5px;border-radius:3px;background:rgba(255,255,255,.06);overflow:hidden}.panb em{display:block;height:100%;background:var(--cyan)}
@@ -5064,6 +5072,9 @@ const I18N = {
     "Keine Antwort von ev_assistant – Ladeplan vermutlich nicht gesetzt.": "No response from ev_assistant – charge plan probably not set.",
     "Ladeplan konnte nicht gesetzt werden:": "Charge plan could not be set:",
     "Sonderfahrt": "Special trip",
+    "1 Fahrt": "1 trip",
+    "Noch zu wenige Fahrten (mind. 3) für einen Durchschnitt": "Not enough trips yet (min. 3) for an average",
+    "Grau: noch zu wenige Fahrten (mind. 3) für einen Durchschnitt.": "Grey: not enough trips yet (min. 3) for an average.",
     "Ziel-SoC": "Target SoC",
     "ab {t}": "from {t}",
     "bis {t}": "until {t}",

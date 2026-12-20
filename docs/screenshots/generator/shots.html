@@ -98,7 +98,8 @@ add("battery_capacity", "sensor.eva_cap", 62.8);
 const EFF = Q.get("eff") === "start" ? { st: "unknown", n: 3 } : { st: 88.6, n: 14 };
 add("measured_efficiency", "sensor.eva_eff", EFF.st, { unit_of_measurement: "%", anzahl_sessions: EFF.n, benoetigte_sessions: 5, einzelwerte_prozent: [87.9, 89.4, 88.1, 90.2, 86.8, 88.7, 89.1, 87.5, 88.9, 89.6, 88.2, 87.7, 89.0, 88.4].slice(0, EFF.n), wird_verwendet: EFF.st !== "unknown", manueller_wert_prozent: 90 }); add("equivalent_full_cycles", "sensor.eva_cyc", 71.6);
 add("charging_location_breakdown", "sensor.eva_loc", 1, { eur_je_100km: 3.42, bekannte_anbieter: ["EnBW", "Ionity", "Aldi Süd", "Tesla Supercharger", "Stadtwerke München"] });
-add("range_estimate", "sensor.eva_range", 248, { aussentemperatur: 9, temperaturband_aktuell: "0-10°C", verbrauch_nach_temperatur: { "<0°C": 21.9, "0-10°C": 18.7, "10-20°C": 16.2, ">20°C": 15.1 } });
+add("range_estimate", "sensor.eva_range", 248, { aussentemperatur: 9, temperaturband_aktuell: "0-10°C", verbrauch_nach_temperatur: { "0-10°C": 18.7, "10-20°C": 16.2, ">20°C": 15.1 },
+  fahrten_nach_temperatur: { "<0°C": { fahrten: 2, km: 31.4 }, "0-10°C": { fahrten: 14, km: 212.4 }, "10-20°C": { fahrten: 48, km: 905.2 }, ">20°C": { fahrten: 61, km: 1290.7 } } });
 add("vehicle_avg_consumption", "sensor.eva_cons", 16.8, { unit_of_measurement: "kWh/100km" });
 add("odo", "sensor.eva_odo", odo, { unit_of_measurement: "km" });
 add("cost_year", "sensor.eva_cost_year", 486.2, { unit_of_measurement: "€" });
