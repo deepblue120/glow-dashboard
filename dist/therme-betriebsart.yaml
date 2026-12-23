@@ -60,11 +60,11 @@ template:
           {% else %}mdi:power-plug-off-outline{% endif %}
         state: >-
           {% set leistung = states('sensor.brennwerttherme_switch_0_power') | float(none) %}
-          {% set anstieg = states('sensor.therme_brauchwasser_aenderung_5min') | float(0) %}
+          {% set anstieg = states('sensor.therme_brauchwasser_anderung_5_min') | float(0) %}
           {% if leistung is none or leistung < 1 %}aus
           {% elif leistung <= 20 %}standby
           {% elif anstieg >= 0.3 %}warmwasser
           {% else %}heizbetrieb{% endif %}
         attributes:
           leistung_w: "{{ states('sensor.brennwerttherme_switch_0_power') }}"
-          brauchwasser_anstieg_5min: "{{ states('sensor.therme_brauchwasser_aenderung_5min') }}"
+          brauchwasser_anstieg_5min: "{{ states('sensor.therme_brauchwasser_anderung_5_min') }}"
