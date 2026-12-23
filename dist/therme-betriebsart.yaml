@@ -10,11 +10,11 @@
 #
 # Logik (wie in mg-climate-dashboard):
 #   Leistung unbekannt oder < 1 W .............................. aus
-#   Leistung <= 30 W (nur Elektronik/Pumpe) .................... standby
-#   Leistung > 30 W und Brauchwasser steigt >= 0,3 K in 5 min .. warmwasser
-#   Leistung > 30 W sonst ...................................... heizbetrieb
+#   Leistung <= 15 W (Standby, ca. 10 W) .................. standby
+#   Leistung > 15 W und Brauchwasser steigt >= 0,3 K in 5 min .. warmwasser
+#   Leistung > 15 W sonst ..................................... heizbetrieb
 #
-# Zahlen zum Anpassen: 1 / 30 / 0.3 im Template, max_age beim Statistik-Sensor.
+# Zahlen zum Anpassen: 1 / 15 / 0.3 im Template, max_age beim Statistik-Sensor.
 
 sensor:
   # "Historie abfragen": Der Statistik-Sensor liest beim Start die letzten Minuten
@@ -62,7 +62,7 @@ template:
           {% set leistung = states('sensor.brennwerttherme_switch_0_power') | float(none) %}
           {% set anstieg = states('sensor.therme_brauchwasser_aenderung_5min') | float(0) %}
           {% if leistung is none or leistung < 1 %}aus
-          {% elif leistung <= 30 %}standby
+          {% elif leistung <= 15 %}standby
           {% elif anstieg >= 0.3 %}warmwasser
           {% else %}heizbetrieb{% endif %}
         attributes:
