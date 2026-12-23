@@ -1,25 +1,25 @@
 # Therme: Betriebsart als Sensor
 #
-# Ergebnis: sensor.therme_betriebsart  mit den Zuständen
+# Ergebnis: sensor.therme_betriebsart mit den Zuständen
 #   aus | standby | heizbetrieb | warmwasser
 #
-# Einbinden (eine der beiden Varianten):
-#   a) Als Package: Datei nach /config/packages/therme_betriebsart.yaml kopieren
-#      (in configuration.yaml:  homeassistant: / packages: !include_dir_named packages)
-#   b) Die drei Blöcke (sensor, template, history_stats) in die eigene configuration.yaml übernehmen.
+# Einbinden: Datei nach /config/packages/therme_betriebsart.yaml kopieren
+# (configuration.yaml:  homeassistant:  packages: !include_dir_named packages)
+# oder die Blöcke in die eigene configuration.yaml übernehmen.
 # Danach Konfiguration prüfen und Home Assistant neu starten.
 #
-# Logik (gleich wie in mg-climate-dashboard):
-#   Leistung unbekannt oder < 1 W ........................ aus
-#   Leistung ≤ 30 W (nur Elektronik) ..................... standby
-#   Leistung > 30 W und Brauchwasser steigt ≥ 0,3 K / 5 min  warmwasser
-#   Leistung > 30 W sonst ................................ heizbetrieb
+# Logik (wie in mg-climate-dashboard):
+#   Leistung unbekannt oder < 1 W .............................. aus
+#   Leistung <= 30 W (nur Elektronik/Pumpe) .................... standby
+#   Leistung > 30 W und Brauchwasser steigt >= 0,3 K in 5 min .. warmwasser
+#   Leistung > 30 W sonst ...................................... heizbetrieb
 #
-# Zum Anpassen: die Zahlen im Template (1 / 30 / 0.3) und max_age beim Statistik-Sensor.
+# Zahlen zum Anpassen: 1 / 30 / 0.3 im Template, max_age beim Statistik-Sensor.
 
 sensor:
-  # „Historie abfragen“: Der Statistik-Sensor liest beim Start die letzten 5 Minuten aus dem Recorder
-  # und liefert danach laufend, wie stark das Brauchwasser in dieser Zeit gestiegen ist.
+  # "Historie abfragen": Der Statistik-Sensor liest beim Start die letzten Minuten
+  # aus dem Recorder nach und liefert danach laufend die Änderung der
+  # Brauchwassertemperatur im Zeitfenster.
   - platform: statistics
     name: "Therme Brauchwasser Änderung 5 min"
     unique_id: therme_brauchwasser_aenderung_5min
@@ -29,6 +29,24 @@ sensor:
       minutes: 5
     sampling_size: 100
     precision: 2
+
+  # Zeiten pro Betriebsart heute (history_stats fragt den Recorder ab,
+  # daher auch nach einem Neustart korrekt).
+  - platform: history_stats
+    name: "Therme Heizbetrieb heute"
+    entity_id: sensor.therme_betriebsart
+    state: "heizbetrieb"
+    type: time
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
+
+  - platform: history_stats
+    name: "Therme Warmwasser heute"
+    entity_id: sensor.therme_betriebsart
+    state: "warmwasser"
+    type: time
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
 
 template:
   - sensor:
@@ -50,10 +68,3 @@ template:
         attributes:
           leistung_w: "{{ states('sensor.brennwerttherme_switch_0_power') }}"
           brauchwasser_anstieg_5min: "{{ states('sensor.therme_brauchwasser_aenderung_5min') }}"
-
-  # Zeiten und Starts aus der Historie (history_stats fragt den Recorder ab)
-  # Falls du history_stats lieber als Helfer in der Oberfläche anlegst: gleiche Werte eintragen.
-
-# history_stats liegt unter sensor: – hier als zweiter sensor-Block getrennt, damit es beim Kopieren übersichtlich bleibt.
-# Wer die Datei als Package nutzt, kann beide sensor-Blöcke zu einem zusammenführen.
-sensor old_history_stats_placeholder: []
