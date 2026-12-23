@@ -54,7 +54,7 @@ const DEFAULT = {
   title: "Klima & Heizung",
   fit_screen: true,
   tilt_threshold: 1,          // Rotation > Wert = gekippt
-  burn_threshold: 15,         // Therme-Leistung > W = brennt
+  burn_threshold: 30,         // Therme-Leistung > W = brennt
   full_valve: 90,             // Ventil ab x % = „voll offen“ (Wärme-Check)
   short_gap: 1,               // ab x K unter Soll = „zu kalt“ (Wärme-Check)
   therme_show: "none",       // Therme-Kachel auf den Etagen-Reitern: "none" (aus), "floors", "all" (nur Reiter Alle) oder "both"

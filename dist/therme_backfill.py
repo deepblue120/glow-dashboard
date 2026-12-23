@@ -76,7 +76,7 @@ def main():
     ap.add_argument("--entity", default="sensor.therme_betriebsart")
     ap.add_argument("--power", default="sensor.brennwerttherme_switch_0_power")
     ap.add_argument("--dhw", default="sensor.shellyplus1pm_d48afc779fe0_temperature")
-    ap.add_argument("--standby-w", type=float, default=15)
+    ap.add_argument("--standby-w", type=float, default=20)
     ap.add_argument("--rise", type=float, default=0.3, help="K pro 5 min = Warmwasser")
     ap.add_argument("--hour-range", type=float, default=3.0, help="K Spanne/Stunde = Warmwasser (nur Statistik)")
     ap.add_argument("--apply", action="store_true")
