@@ -7,10 +7,10 @@ Ablauf:
      bis der Sensor einmal einen Zustand aufgezeichnet hat.
   2. In configuration.yaml  recorder: purge_keep_days: 90  (mindestens bis zum Startdatum!)
      setzen – sonst löscht der nächtliche Purge die nachgeschriebenen Zeilen wieder.
-  3. Home Assistant STOPPEN (Core), Skript im Trockenlauf starten, Ausgabe prüfen:
+  3. Skript im Trockenlauf starten (liest nur, geht auch bei laufendem Home Assistant), Ausgabe prüfen:
          python3 therme_backfill.py --db /config/home-assistant_v2.db --since 2026-10-01
   4. Mit --apply wirklich schreiben (legt vorher eine Sicherung <db>.bak-<zeit> an).
-  5. Home Assistant wieder starten.
+  5. Fertig. (Sicherer: Core vorher stoppen, geht aber nicht über das Web-Terminal. SSH-Port nötig.)
 
 Datenquellen:
   - Rohdaten (states): 5-Minuten-Raster, solange sie noch nicht gepurgt sind (Standard: 10 Tage).
@@ -83,7 +83,7 @@ def main():
     a = ap.parse_args()
 
     t_since = dt.datetime.strptime(a.since, "%Y-%m-%d").timestamp()
-    con = sqlite3.connect(a.db, timeout=5)
+    con = sqlite3.connect(a.db, timeout=120)  # wartet auf Schreibpausen des Recorders
     cols = [r[1] for r in con.execute("pragma table_info(states)")]
     if "last_updated_ts" not in cols or "metadata_id" not in cols:
         sys.exit("Datenbankschema zu alt (benötigt Home Assistant >= 2023.4).")
@@ -164,7 +164,7 @@ def main():
         d = {k: v for k, v in d.items() if k in cols}
         con.execute(f"insert into states ({','.join(d)}) values ({','.join('?'*len(d))})", list(d.values()))
     con.execute("commit")
-    print(f"{len(rows)} Zeilen geschrieben. Home Assistant jetzt starten.")
+    print(f"{len(rows)} Zeilen geschrieben. Falls Home Assistant gestoppt war: jetzt starten.")
 
 
 if __name__ == "__main__":
