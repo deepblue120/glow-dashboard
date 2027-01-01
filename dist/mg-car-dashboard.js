@@ -3,6 +3,11 @@
  * Ablage:    /config/www/glow-dashboard/mg-car-dashboard.js
  * Ressource: /local/glow-dashboard/mg-car-dashboard.js?v=74  (Typ: JavaScript)
  * YAML:      type: custom:mg-car-dashboard
+ *
+ * Glow Dashboard – https://github.com/deepblue120/glow-dashboard
+ * Copyright (c) 2026 deepblue120 – MIT-Lizenz, siehe LICENSE
+ * SPDX-License-Identifier: MIT
+ * Eingebettete Schrift „Outfit“: SIL Open Font License 1.1, siehe OFL-Outfit.txt
  */
 
 window.customCards = window.customCards || [];

@@ -313,3 +313,9 @@ Texte aus ev_assistant (z. B. Kategorien im Ereignisprotokoll, Modusnamen der Wa
 
 Die Schrift [Outfit](https://github.com/Outfitio/Outfit-Fonts) (SIL Open Font License 1.1) ist in `mg-car-dashboard.js`
 eingebettet (lateinischer Zeichensatz, Variable Font). Lizenztext: [`dist/OFL-Outfit.txt`](dist/OFL-Outfit.txt). Die Karte lädt nichts von Google oder anderen Servern nach.
+
+## Lizenz
+
+Die Karte steht unter der [MIT-Lizenz](LICENSE), Copyright (c) 2026 deepblue120. Sie darf genutzt, verändert und weitergegeben werden,
+auch als Teil anderer Projekte (z. B. ev_assistant), solange der Copyright- und Lizenzhinweis erhalten bleibt.
+Die eingebettete Schrift Outfit hat ihre eigene Lizenz (SIL Open Font License 1.1, siehe oben).
